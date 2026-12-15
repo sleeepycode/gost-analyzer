@@ -8,6 +8,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.security import create_access_token
+from app.models.user import User
 from app.core.config import settings
 from app.core.db import Base, get_db
 from app.main import app
@@ -36,6 +38,13 @@ def client(tmp_path):
     TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     Base.metadata.create_all(bind=engine)
 
+    uid = "demo-user-1"
+    email = uid + "@example.org"
+    with TestingSessionLocal() as db:
+        db.add(User(id=uid, email=email, password_hash="unused"))
+        db.commit()
+    headers = {"Authorization": "Bearer " + create_access_token(uid, email)}
+
     def override_get_db():
         db = TestingSessionLocal()
         try:
@@ -44,7 +53,7 @@ def client(tmp_path):
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as c:
+    with TestClient(app, headers=headers) as c:
         yield c
     app.dependency_overrides.clear()
 

@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 DraftBlockType = Literal["paragraph", "heading", "image", "table", "page_break"]
@@ -90,6 +90,22 @@ class ProjectStatusResponse(BaseModel):
     source_filename: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ProjectRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=255)
+
+
+class ProjectSummary(ProjectStatusResponse):
+    title: str
+
+
+class ProjectListResponse(BaseModel):
+    items: list[ProjectSummary]
+    total: int
+    limit: int
+    offset: int
 
 
 class ProjectDeleteResponse(BaseModel):
