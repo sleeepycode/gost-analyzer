@@ -14,6 +14,7 @@ export default function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/project/new" element={<NewProjectPage />} />
         <Route path="/project/new/blank" element={<BlankReportPage />} />
+        <Route path="/project/:projectId/edit" element={<BlankReportPage />} />
         <Route path="/project/:projectId" element={<ProjectPreviewPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

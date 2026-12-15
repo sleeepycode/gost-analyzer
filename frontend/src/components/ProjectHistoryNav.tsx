@@ -68,7 +68,8 @@ export function ProjectHistoryPanel({ open }: HistoryPanelProps) {
         <ul className="max-h-[min(50vh,320px)] space-y-0.5 overflow-y-auto">
           {items.map((e) => (
             <li key={e.projectId}>
-              <NavLink to={`/project/${e.projectId}`} className={itemCls} title={e.title || e.filename}>
+              <NavLink to={`/project/${e.projectId}${e.status === 'draft' ? '/edit' : ''}`} className={itemCls} title={e.title || e.filename}>
+                {e.status === 'draft' && <span className="block text-[10px] text-brand-dark">Черновик</span>}
                 {e.title.trim() || e.filename}
               </NavLink>
             </li>

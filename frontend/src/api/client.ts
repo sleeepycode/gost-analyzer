@@ -217,6 +217,11 @@ export async function updateProjectDraft(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ version, draft }),
   });
+  if (res.status === 409) {
+    const error = new Error('Версия черновика изменилась.');
+    error.name = 'DraftConflict';
+    throw error;
+  }
   return parseJsonOrThrow(res) as Promise<ProjectDraftResponse>;
 }
 

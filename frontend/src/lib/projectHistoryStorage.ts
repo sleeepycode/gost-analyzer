@@ -6,7 +6,7 @@ export type ProjectHistoryEntry = {
   userId: string;
   title: string;
   filename: string;
-  status: 'completed';
+  status: 'completed' | 'draft';
   updatedAt: string;
 };
 
@@ -24,7 +24,7 @@ function loadAll(): ProjectHistoryEntry[] {
         typeof (e as ProjectHistoryEntry).userId === 'string' &&
         typeof (e as ProjectHistoryEntry).title === 'string' &&
         typeof (e as ProjectHistoryEntry).filename === 'string' &&
-        (e as ProjectHistoryEntry).status === 'completed' &&
+        ['completed', 'draft'].includes((e as ProjectHistoryEntry).status) &&
         typeof (e as ProjectHistoryEntry).updatedAt === 'string',
     );
   } catch {
