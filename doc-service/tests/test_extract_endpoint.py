@@ -13,6 +13,7 @@ def client(tmp_path: Path, monkeypatch) -> TestClient:
     """TestClient с изолированным storage."""
     from app.core.config import settings
 
+    monkeypatch.setattr("app.services.docx_core.PROJECT_ROOT", tmp_path / "storage" / "projects")
     monkeypatch.setattr(settings, "storage_dir", str(tmp_path / "storage"))
     monkeypatch.setattr(settings, "input_dir", str(tmp_path / "storage" / "inputs"))
     monkeypatch.setattr(settings, "output_dir", str(tmp_path / "storage" / "outputs"))

@@ -8,6 +8,7 @@ from app.services.draft_assembler import assemble_draft_document, build_legacy_d
 
 
 def test_assemble_draft_creates_formatted_docx(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.services.docx_core.PROJECT_ROOT", tmp_path / "projects")
     monkeypatch.setattr(settings, "storage_dir", str(tmp_path / "storage"))
     monkeypatch.setattr(settings, "input_dir", str(tmp_path / "storage" / "inputs"))
     monkeypatch.setattr(settings, "output_dir", str(tmp_path / "storage" / "outputs"))

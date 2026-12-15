@@ -1,0 +1,238 @@
+"""Convert Tiptap JSON into editable Word objects."""
+
+from base64 import b64decode
+from io import BytesIO
+from pathlib import Path
+import re
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
+from docx.shared import Cm, Emu, Mm, Pt
+from PIL import Image
+from pydantic import BaseModel, Field
+
+from app.schemas.draft import DocumentDraft, DraftBlock
+from app.services.word_layout import configure, contents, element, list_id, title_page
+
+
+class Mark(BaseModel):
+    type: str
+    attrs: dict = Field(default_factory=dict)
+
+
+class Node(Mark):
+    content: list['Node'] = Field(default_factory=list)
+    marks: list[Mark] = Field(default_factory=list)
+    text: str = ''
+
+
+ALIGN = {'left': Align.LEFT, 'right': Align.RIGHT, 'center': Align.CENTER, 'justify': Align.JUSTIFY}
+
+
+def inline(paragraph, node):
+    if node.type == 'hardBreak':
+        paragraph.add_run().add_break()
+        return
+    if node.type != 'text':
+        raise ValueError(f'Неподдерживаемый фрагмент: {node.type}')
+    run = paragraph.add_run(node.text)
+    for mark in node.marks:
+        if mark.type in ('bold', 'italic', 'underline'):
+            setattr(run, mark.type, True)
+        elif mark.type == 'strike':
+            run.font.strike = True
+        elif mark.type == 'code':
+            run.font.name = 'Courier New'
+        elif mark.type == 'textStyle':
+            font = mark.attrs.get('fontFamily')
+            if font in ('Arial', 'Times New Roman', 'Calibri'):
+                run.font.name = font
+            size = re.fullmatch(r'(\d{1,3}(?:\.\d+)?)pt', str(mark.attrs.get('fontSize')))
+            if size and 6 <= float(size[1]) <= 96:
+                run.font.size = Pt(float(size[1]))
+
+
+def legacy_node(block: DraftBlock):
+    if block.type == 'image':
+        return Node(type='figureBlock', attrs={'imageId': block.image_id, 'caption': block.caption})
+    if block.type == 'page_break':
+        return Node(type='pageBreak')
+    if block.type == 'table':
+        return Node(type='table', content=[
+            Node(type='tableRow', content=[
+                Node(type='tableCell', content=[Node(type='paragraph', content=[Node(type='text', text=text)])])
+                for text in row
+            ]) for row in block.rows or []
+        ])
+    return Node(type=block.type, content=[Node(type='text', text=block.text or '')])
+
+
+def table_plan(rows):
+    occupied = set()
+    cells = []
+    widths = {}
+    columns = 0
+    for r, row in enumerate(rows):
+        col = 0
+        for cell in row.content:
+            while (r, col) in occupied:
+                col += 1
+            w, h = cell.attrs.get('colspan', 1), cell.attrs.get('rowspan', 1)
+            if (not isinstance(w, int) or not isinstance(h, int) or
+                    not 1 <= w <= 63 - col or not 1 <= h <= len(rows) - r):
+                raise ValueError('Некорректный диапазон объединённых ячеек.')
+            for y in range(r, r + h):
+                for x in range(col, col + w):
+                    if (y, x) in occupied:
+                        raise ValueError('Пересечение ячеек таблицы.')
+                    occupied.add((y, x))
+            sizes = cell.attrs.get('colwidth')
+            if isinstance(sizes, list):
+                for offset, px in enumerate(sizes[:w]):
+                    if isinstance(px, (int, float)) and 0 < px <= 10000:
+                        widths[col + offset] = px
+            cells.append((r, col, h, w, cell))
+            col += w
+            columns = max(columns, col)
+    if not columns or len(rows) * columns > 20000:
+        raise ValueError('Пустая или слишком большая таблица.')
+    return cells, columns, widths
+
+
+class WordReport:
+    def __init__(self, draft):
+        self.doc = Document()
+        self.images = {item.get('image_id') or item.get('id'): item for item in draft.images}
+        self.figures = 0
+        options = draft.settings
+        cover = options.get('titlePage') is True
+        configure(self.doc, options, cover)
+        page = self.doc.sections[0]
+        self.width = page.page_width - page.left_margin - page.right_margin
+        if cover:
+            title_page(self.doc, draft.title_page)
+        if options.get('tableOfContents') is True:
+            contents(self.doc, [s.title for s in draft.sections if s.title])
+
+    def paragraph(self, p, node, compact=False):
+        if node.type == 'heading':
+            p.style = 'Heading 3' if node.attrs.get('level') == 3 else 'Heading 2'
+        align = node.attrs.get('textAlign')
+        if align in ALIGN:
+            p.alignment = ALIGN[align]
+        elif compact:
+            p.alignment = Align.LEFT
+        if compact or (align and align != 'justify'):
+            p.paragraph_format.first_line_indent = Pt(0)
+        for child in node.content:
+            inline(p, child)
+
+    def table(self, node):
+        cells, ncols, widths = table_plan(node.content)
+        table = self.doc.add_table(rows=len(node.content), cols=ncols, style='Table Grid')
+        table.autofit = False
+        available = self.width / 9525  # CSS pixels at 96 dpi
+        missing = max(48, (available - sum(widths.values())) / max(1, ncols - len(widths)))
+        weights = [widths.get(i, missing) for i in range(ncols)]
+        total = sum(weights)
+        for col, weight in zip(table.columns, weights):
+            col.width = Emu(round(self.width * weight / total))
+        for row in table.rows:
+            for cell, col in zip(row.cells, table.columns):
+                cell.width = col.width
+        for r, c, h, w, data in cells:
+            target = table.cell(r, c)
+            if h > 1 or w > 1:
+                target = target.merge(table.cell(r + h - 1, c + w - 1))
+            for i, child in enumerate(data.content):
+                p = target.add_paragraph() if i else target.paragraphs[0]
+                self.block(child, p=p, compact=True)
+                if data.type == 'tableHeader':
+                    for run in p.runs:
+                        run.bold = True
+        if all(c.type == 'tableHeader' for c in node.content[0].content):
+            table.rows[0]._tr.get_or_add_trPr().append(element('tblHeader'))
+        if node.attrs.get('caption'):
+            self.doc.add_paragraph(str(node.attrs['caption']), style='Caption')
+
+    def picture(self, node):
+        item = self.images.get(node.attrs.get('imageId'), {})
+        encoded = item.get('data_base64')
+        if not isinstance(encoded, str) or not encoded or len(encoded) > 16_000_000:
+            raise ValueError('Для экспорта рисунка нужны данные images[].data_base64 (PNG или JPEG).')
+        try:
+            stream = BytesIO(b64decode(encoded, validate=True))
+            with Image.open(stream, formats=('JPEG', 'PNG')) as image:
+                width, height = image.size
+                image.verify()
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
+            raise ValueError('Не удалось прочитать изображение.') from exc
+        p = self.doc.add_paragraph()
+        p.alignment = Align.CENTER
+        p.paragraph_format.first_line_indent = Pt(0)
+        p.paragraph_format.line_spacing = 1.0
+        p.paragraph_format.keep_with_next = True
+        size = min(self.width, Mm(180) * width / height, Mm(120))
+        p.add_run().add_picture(stream, width=Emu(int(size)))
+        self.figures += 1
+        caption = node.attrs.get('caption') or item.get('caption') or f'Рисунок {self.figures}'
+        self.doc.add_paragraph(str(caption), style='Caption').alignment = Align.CENTER
+
+    def block(self, node, p=None, compact=False, depth=0):
+        if node.type in ('paragraph', 'heading'):
+            self.paragraph(p if p is not None else self.doc.add_paragraph(), node, compact)
+        elif node.type in ('orderedList', 'bulletList'):
+            start = node.attrs.get('start', 1)
+            if not isinstance(start, int) or not 0 <= start <= 2**31 - 1:
+                raise ValueError('Некорректное начало списка.')
+            number = list_id(self.doc, node.type == 'orderedList', start)
+            for item in node.content:
+                for i, child in enumerate(item.content):
+                    if child.type in ('orderedList', 'bulletList'):
+                        self.block(child, depth=depth + 1)
+                        continue
+                    target = p if p is not None else self.doc.add_paragraph()
+                    p = None
+                    self.paragraph(target, child, True)
+                    fmt = target.paragraph_format
+                    fmt.left_indent = Cm(1.25 + 0.75 * depth)
+                    if not i:
+                        fmt.first_line_indent = Cm(-1.0)
+                        props = target._p.get_or_add_pPr().get_or_add_numPr()
+                        props.get_or_add_ilvl().val = 0
+                        props.get_or_add_numId().val = number
+        elif node.type == 'table':
+            self.table(node)
+        elif node.type == 'pageBreak':
+            self.doc.add_page_break()
+        elif node.type == 'figureBlock':
+            self.picture(node)
+        elif node.type == 'blockquote':
+            for child in node.content:
+                self.block(child)
+        else:
+            raise ValueError(f'Неподдерживаемый блок: {node.type}')
+
+
+def write_report(draft: DocumentDraft, output: Path):
+    report = WordReport(draft)
+    rich = draft.settings.get('richSections', {})
+    if not isinstance(rich, dict):
+        raise ValueError('Некорректный формат richSections.')
+    for section in draft.sections:
+        if section.title.strip():
+            report.doc.add_heading(section.title.strip(), 1)
+        if section.id in rich:
+            root = Node.model_validate(rich[section.id])
+            if root.type != 'doc':
+                raise ValueError('Ожидался документ Tiptap.')
+            for child in root.content:
+                report.block(child)
+        else:
+            for block in section.blocks:
+                report.block(legacy_node(block))
+    if draft.bibliography:
+        report.doc.add_heading('Список использованных источников', 1)
+        for i, text in enumerate(draft.bibliography, 1):
+            report.doc.add_paragraph(f'{i}. {text}')
+    report.doc.save(output)

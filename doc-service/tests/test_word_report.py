@@ -1,0 +1,122 @@
+import base64
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
+from PIL import Image
+
+from app.schemas.draft import DocumentDraft
+from app.services import docx_core
+from app.services.draft_assembler import assemble_draft_document
+
+
+def paragraph(text, **attrs):
+    return dict(type='paragraph', content=[dict(type='text', text=text)], attrs=attrs)
+
+
+def sample():
+    p = paragraph('Среднее время отклика составило 12 мс.', textAlign='right')
+    p['content'][0]['marks'] = [
+        dict(type='bold'), dict(type='italic'), dict(type='underline'),
+        dict(type='textStyle', attrs=dict(fontFamily='Arial', fontSize='12pt')),
+    ]
+
+    def cell(text, **attrs):
+        return dict(type='tableCell', content=[paragraph(text)], attrs=attrs)
+
+    nodes = [
+        dict(type='heading', content=[dict(type='text', text='Результаты измерений')]),
+        p,
+        dict(type='orderedList', attrs=dict(start=3), content=[
+            dict(type='listItem', content=[paragraph('Повторить измерение.')]),
+            dict(type='listItem', content=[paragraph('Сравнить результаты.')]),
+        ]),
+        dict(type='table', content=[
+            dict(type='tableRow', content=[cell('Время отклика', colspan=2, colwidth=[200, 100])]),
+            dict(type='tableRow', content=[cell('Первый запрос'), cell('12 мс')]),
+            dict(type='tableRow', content=[cell('Второй запрос'), cell('12 мс')]),
+        ]),
+    ]
+    return DocumentDraft(
+        project_id='demo', title_page=dict(lab_title='Измерение времени отклика',
+            faculty='Факультет информационных технологий', department='Кафедра связи',
+            lab_number='2', discipline='Компьютерные сети', student_group='ИС-01',
+            student_name='Иванов И. И.', reviewer_name='Петров П. П.'),
+        settings=dict(titlePage=True, pageMargins=dict(left=25), richSections={
+            's': dict(type='doc', content=nodes),
+        }),
+        sections=[dict(id='s', title='Эксперимент', blocks=[dict(id='a', type='paragraph', text='duplicate')]),
+                  dict(id='b', title='Заключение', blocks=[dict(id='b', type='paragraph', text='Оба значения совпали.')])],
+    )
+
+
+@pytest.fixture(autouse=True)
+def storage(monkeypatch, tmp_path):
+    monkeypatch.setattr(docx_core, 'PROJECT_ROOT', tmp_path)
+
+
+def export(draft):
+    return Path(assemble_draft_document(draft.project_id, draft)['output_path'])
+
+
+def test_editable_word():
+    doc = Document(export(sample()))
+    page = doc.sections[0]
+    assert page.different_first_page_header_footer
+    assert round(page.page_width.mm) == 210 and round(page.left_margin.mm) == 25
+    assert 'PAGE' in page.footer._element.xml
+    paragraphs = {p.text: p for p in doc.paragraphs}
+    assert 'duplicate' not in paragraphs and 'Оба значения совпали.' in paragraphs
+    assert paragraphs['Эксперимент'].style.name == 'Heading 1'
+    assert paragraphs['Результаты измерений'].style.name == 'Heading 2'
+    p = paragraphs['Среднее время отклика составило 12 мс.']
+    run = p.runs[0]
+    assert p.alignment == Align.RIGHT and run.bold and run.italic and run.underline
+    assert run.font.name == 'Arial' and run.font.size.pt == 12
+    assert 'w:numPr' in paragraphs['Повторить измерение.']._p.xml
+    table = doc.tables[0]
+    assert table.columns[0].width / table.columns[1].width == pytest.approx(2, abs=.01)
+    assert 'gridSpan' in table.cell(0, 0)._tc.xml
+
+
+def test_fields_and_image():
+    draft = sample()
+    draft.settings.update(titlePage=False, tableOfContents=True)
+    nodes = draft.settings['richSections']['s']['content']
+    nodes.extend([dict(type='pageBreak'), dict(type='figureBlock', attrs=dict(imageId='i', caption='Схема'))])
+    data = BytesIO()
+    Image.new('RGB', (32, 16), 'green').save(data, format='PNG')
+    draft.images = [dict(image_id='i', data_base64=base64.b64encode(data.getvalue()).decode())]
+    doc = Document(export(draft))
+    assert not doc.sections[0].different_first_page_header_footer
+    assert 'TOC ' in doc._element.xml and 'updateFields' in doc.settings.element.xml
+    assert len(doc.inline_shapes) == 1
+    assert any(p.style.name == 'Caption' and p.text == 'Схема' for p in doc.paragraphs)
+    assert len(doc._element.xpath('//w:br[@w:type="page"]')) == 2
+
+
+def test_invalid_merge_keeps_previous_result():
+    draft = sample()
+    path = export(draft)
+    before = path.read_bytes()
+    draft.settings['richSections']['s']['content'][-1]['content'][0]['content'][0]['attrs']['rowspan'] = 9999
+    with pytest.raises(ValueError):
+        export(draft)
+    assert path.read_bytes() == before
+
+
+def test_download_word_via_api():
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    draft = sample()
+    with TestClient(create_app()) as client:
+        response = client.post('/documents/assemble-from-draft', json={
+            'project_id': draft.project_id, 'draft': draft.model_dump(mode='json'),
+        })
+    assert response.status_code == 200
+    assert 'demo_result.docx' in response.headers['content-disposition']
+    doc = Document(BytesIO(response.content))
+    assert doc.tables[0].cell(1, 1).text == '12 мс'
