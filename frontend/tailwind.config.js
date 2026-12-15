@@ -4,10 +4,13 @@ export default {
   theme: {
     extend: {
       colors: {
+        canvas: '#f7f8fc',
+        ink: '#19192e',
+        line: '#e4e5ee',
         brand: {
-          DEFAULT: '#9333ea',
-          dark: '#7e22ce',
-          light: '#e9d5ff',
+          DEFAULT: '#6842df',
+          dark: '#5031b3',
+          light: '#ede8ff',
         },
       },
       fontFamily: {
