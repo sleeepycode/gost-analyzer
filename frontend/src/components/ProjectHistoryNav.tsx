@@ -1,54 +1,28 @@
-import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { useAuth } from '@/context/AuthContext';
-import { listProjectHistory, type ProjectHistoryEntry } from '@/lib/projectHistoryStorage';
-
-const itemCls = ({ isActive }: { isActive: boolean }) =>
-  `block truncate rounded-lg px-2 py-2 text-left text-sm transition ${
-    isActive ? 'bg-violet-100 font-medium text-brand-dark' : 'text-zinc-600 hover:bg-violet-50 hover:text-zinc-900'
-  }`;
+import { processing, projectLink, statuses } from '@/api/projects';
+import { useProjects } from '@/lib/useProjects';
 
 export function ProjectHistoryPanel() {
-  const { user } = useAuth();
-  const [items, setItems] = useState<ProjectHistoryEntry[]>([]);
-
-  useEffect(() => {
-    if (!user) {
-      setItems([]);
-      return;
-    }
-    const refresh = () => setItems(listProjectHistory(user.userId));
-    refresh();
-    window.addEventListener('oform:project-history', refresh);
-    return () => window.removeEventListener('oform:project-history', refresh);
-  }, [user]);
-
-  if (!user) return null;
-
+  const { page, error, reload } = useProjects('limit=10');
   return (
-    <nav
-      className="w-full space-y-2"
-      aria-label="История проектов"
-    >
-      <p className="px-2 text-sm font-semibold text-zinc-900">История проектов</p>
-      {items.length === 0 ? (
-        <p className="px-2 py-2 text-xs leading-relaxed text-zinc-500">Здесь появятся ваши проекты.</p>
-      ) : (
-        <ul className="max-h-[min(50vh,320px)] space-y-0.5 overflow-y-auto">
-          {items.map((e) => (
-            <li key={e.projectId}>
-              <NavLink to={`/project/${e.projectId}${e.status === 'draft' ? '/edit' : ''}`} className={itemCls} title={e.title || e.filename}>
-                {e.status === 'draft' && <span className="block text-[10px] text-brand-dark">Черновик</span>}
-                {e.title.trim() || e.filename}
-              </NavLink>
+    <nav className="space-y-2 text-sm" aria-label="История проектов">
+      <p className="px-2 font-semibold">Недавние проекты</p>
+      {error ? <div role="alert" className="px-2">{error} <button className="text-brand" onClick={reload}>Повторить</button></div>
+        : !page ? <p role="status">Загружаем…</p>
+        : !page.total ? <p className="p-2 text-zinc-500">Здесь появятся ваши проекты.</p>
+        : <ul className="max-h-[min(50vh,320px)] overflow-y-auto">
+          {page.items.map(project => (
+            <li key={project.project_id}>
+              {processing(project) ? <p className="truncate p-2 text-zinc-500">{statuses[project.status]} · {project.title}</p> :
+                <NavLink to={projectLink(project)} state={{ title: project.title }} title={project.title}
+                  className="block truncate rounded-lg p-2 hover:bg-violet-50 aria-[current=page]:bg-brand-light">
+                  <span className="block text-xs text-zinc-500">{statuses[project.status]}</span>
+                  {project.title}
+                </NavLink>}
             </li>
           ))}
-        </ul>
-      )}
+        </ul>}
+      <NavLink className="block border-t border-line px-2 pt-2 font-medium text-brand" to="/">Все проекты</NavLink>
     </nav>
   );
-}
-
-export function notifyProjectHistoryChanged() {
-  window.dispatchEvent(new Event('oform:project-history'));
 }

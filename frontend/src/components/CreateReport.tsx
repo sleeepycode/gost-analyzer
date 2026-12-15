@@ -4,9 +4,9 @@ import { createBlankProject, getProjectDraft, updateProjectDraft } from '@/api/c
 import { getProfile, subjects, teachers, type Profile, type Subject, type Teacher } from '@/api/profile';
 import { fillReport, studentName, workTypes } from '@/lib/reportAutofill';
 
-type Props = { userId: string; remember: (userId: string, projectId: string, title: string) => boolean };
+type Props = { userId: string };
 
-export function CreateReport({ userId, remember }: Props) {
+export function CreateReport({ userId }: Props) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
   const [number, setNumber] = useState('');
@@ -56,7 +56,6 @@ export function CreateReport({ userId, remember }: Props) {
       if (!id) {
         id = (await createBlankProject(userId, title.trim())).project_id;
         setProjectId(id);
-        remember(userId, id, title.trim());
       }
       const { draft } = await getProjectDraft(id, userId);
       // A previous save may have succeeded even if its response was lost.

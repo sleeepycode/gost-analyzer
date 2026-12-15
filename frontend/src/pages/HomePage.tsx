@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { clearWizardSession } from '@/lib/wizardSessionStorage';
+import { Dashboard } from '@/components/Dashboard';
 
 function ReportIllustration() {
   return (
@@ -48,20 +48,20 @@ const actions = [
 export function HomePage() {
   const { user, authLoading } = useAuth();
 
+  if (authLoading) return <p role="status">Проверяем вход…</p>;
+  if (user) return <Dashboard key={user.userId} userId={user.userId} />;
+
   return (
     <div className="mx-auto max-w-5xl space-y-8 md:pt-4">
       <header className="relative overflow-hidden rounded-3xl border border-violet-100 bg-gradient-to-br from-[#f3efff] to-[#e1dbff] px-6 py-9 md:px-12 md:py-14">
         <div className="relative z-10 md:w-[57%]">
           <h1 className="text-3xl font-bold leading-tight tracking-tight md:text-[40px] md:leading-[1.15]">
-            {user ? 'Рабочее пространство' : <>Оформление отчётов<br />по ГОСТу</>}
+            Оформление отчётов<br />по ГОСТу
           </h1>
           <p className="mt-4 max-w-md leading-relaxed text-zinc-700">
-            {user ? 'Создайте новый отчёт или продолжите работу над документом из истории проектов.'
-              : 'Пишите в редакторе или загрузите готовую работу. Результат можно скачать в формате Word.'}
+            Пишите в редакторе или загрузите готовую работу. Результат можно скачать в формате Word.
           </p>
-          {!user && !authLoading && (
-            <Link className="btn-primary mt-6" to="/login?mode=register">Создать аккаунт</Link>
-          )}
+          <Link className="btn-primary mt-6" to="/login?mode=register">Создать аккаунт</Link>
         </div>
         <ReportIllustration />
       </header>
@@ -70,8 +70,7 @@ export function HomePage() {
         <div className="grid gap-4 md:grid-cols-2 md:gap-6">
           {actions.map(({ mode, title, text, icon }) => (
             <Link key={mode}
-              to={user ? (mode === 'blank' ? '/project/new/blank' : '/project/new') : '/login?start=' + mode}
-              onClick={() => { if (user && mode === 'upload') clearWizardSession(user.userId); }}
+              to={'/login?start=' + mode}
               className="card-panel group p-6 transition-colors hover:border-brand/50">
               <div className="flex items-center justify-between">
                 <span className={`grid h-12 w-12 place-items-center rounded-xl ${mode === 'blank' ? 'bg-brand-light text-brand' : 'bg-teal-50 text-teal-700'}`}>
@@ -86,7 +85,7 @@ export function HomePage() {
             </Link>
           ))}
         </div>
-        {!user && !authLoading && <p className="mt-4 text-sm text-zinc-600">Для работы с проектами потребуется вход в аккаунт.</p>}
+        <p className="mt-4 text-sm text-zinc-600">Для работы с проектами потребуется вход в аккаунт.</p>
       </section>
     </div>
   );

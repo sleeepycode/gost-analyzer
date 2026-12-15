@@ -3,25 +3,15 @@ import { Link, useParams } from 'react-router-dom';
 import { CreateReport } from '@/components/CreateReport';
 import { getProjectDraft, updateProjectDraft, type DocumentDraft } from '@/api/client';
 import { ReportEditor } from '@/components/ReportEditor';
-import { notifyProjectHistoryChanged } from '@/components/ProjectHistoryNav';
 import { useAuth } from '@/context/AuthContext';
-import { upsertProjectHistory } from '@/lib/projectHistoryStorage';
 import { DraftSession, type SaveState } from '@/lib/draftSession';
-
-function remember(userId: string, projectId: string, title: string) {
-  try {
-    upsertProjectHistory({ userId, projectId, title, filename: 'Без названия', status: 'draft' });
-    notifyProjectHistoryChanged();
-    return true;
-  } catch { return false; }
-}
 
 export function BlankReportPage() {
   const { user, authLoading } = useAuth();
   const { projectId } = useParams();
   if (authLoading) return <p>Проверяем вход…</p>;
   if (!user) return <Link to="/login">Войдите, чтобы открыть редактор</Link>;
-  if (!projectId) return <CreateReport key={user.userId} userId={user.userId} remember={remember} />;
+  if (!projectId) return <CreateReport key={user.userId} userId={user.userId} />;
   return <OpenReport key={user.userId + ':' + projectId} userId={user.userId} projectId={projectId} />;
 }
 
@@ -55,11 +45,6 @@ function DraftEditor({ remote, projectId, userId }: ProjectProps & { remote: Doc
   ));
   const [recovered] = useState(session.state.dirty);
   const { draft, dirty, busy, error, conflict, backupFailed } = snapshot ?? session.state;
-  const [historyFailed, setHistoryFailed] = useState(false);
-
-  useEffect(() => {
-    if (!dirty) setHistoryFailed(!remember(userId, projectId, draft.title_page.lab_title));
-  }, [dirty, draft, userId, projectId]);
 
   useEffect(() => {
     session.schedule();
@@ -105,8 +90,7 @@ function DraftEditor({ remote, projectId, userId }: ProjectProps & { remote: Doc
     </div>}
     <ReportEditor draft={draft} projectId={projectId} userId={userId} dirty={dirty} busy={busy}
       conflict={conflict} recovered={recovered && dirty}
-      warning={backupFailed ? 'Не удалось создать резервную копию. Сохраните изменения перед выходом.'
-        : historyFailed ? 'История недоступна. Сохраните ссылку на отчёт.' : ''}
+      warning={backupFailed ? 'Не удалось создать резервную копию. Сохраните изменения перед выходом.' : ''}
       error={conflict ? '' : error} onSave={session.save} onChange={session.change}
       prepareExport={session.prepareExport} />
   </>;

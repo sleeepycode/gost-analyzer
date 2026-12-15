@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   applySuggestions,
   downloadProjectBlob,
@@ -8,6 +8,7 @@ import {
   type ImageSuggestion,
   type ProcessPayload,
   getSuggestions,
+  getProject,
   processProject,
   uploadProject,
   uploadProjectFile,
@@ -15,9 +16,7 @@ import {
 } from '@/api/client';
 import { DocxPreview } from '@/components/DocxPreview';
 import { TITLE_UNIVERSITY_LINES } from '@/constants/titlePage';
-import { notifyProjectHistoryChanged } from '@/components/ProjectHistoryNav';
 import { useAuth } from '@/context/AuthContext';
-import { upsertProjectHistory } from '@/lib/projectHistoryStorage';
 import { clearWizardSession, loadWizardSession, saveWizardSession } from '@/lib/wizardSessionStorage';
 
 const STEPS = [
@@ -67,6 +66,34 @@ function isProcessPayloadComplete(p: ProcessPayload): boolean {
 }
 
 export function NewProjectPage() {
+  const { projectId } = useParams();
+  const { user, authLoading } = useAuth();
+  const [file, setFile] = useState<{ id: string; name: string }>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!user || !projectId || authLoading) return;
+    let active = true;
+    setError('');
+    getProject(projectId).then(project => {
+      if (!active) return;
+      if (project.source_type !== 'docx' || ['processing', 'analyzing'].includes(project.status)) {
+        setError('Сейчас этот проект нельзя открыть в мастере.');
+      } else setFile({ id: projectId, name: project.source_filename || 'Документ.docx' });
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [projectId, user, authLoading]);
+
+  if (authLoading) return <p role="status">Проверяем вход…</p>;
+  if (user && projectId) {
+    if (error) return <p role="alert">{error} <Link className="text-brand" to="/">К проектам</Link></p>;
+    if (file?.id !== projectId) return <p role="status">Открываем проект…</p>;
+    return <ProjectWizard key={projectId} resume={file} />;
+  }
+  return <ProjectWizard key="new" />;
+}
+
+function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const hydratedRef = useRef(false);
@@ -117,8 +144,12 @@ export function NewProjectPage() {
 
   useEffect(() => {
     if (!user || hydratedRef.current) return;
-    const saved = loadWizardSession(user.userId);
-    if (saved) {
+    const saved = loadWizardSession(user.userId, resume?.id);
+    if (resume && saved?.projectId !== resume.id) {
+      setProjectId(resume.id);
+      setSourceFilename(resume.name);
+      advanceToStep(2);
+    } else if (saved) {
       setProjectId(saved.projectId);
       setSourceFilename(saved.sourceFilename);
       setStep(saved.step);
@@ -130,11 +161,11 @@ export function NewProjectPage() {
       setProcessingStarted(saved.step >= 5 ? saved.processingStarted : false);
     }
     hydratedRef.current = true;
-  }, [user]);
+  }, [user, resume, advanceToStep]);
 
   useEffect(() => {
     if (!user || !projectId || !hydratedRef.current) return;
-    saveWizardSession({
+    const stored = saveWizardSession({
       userId: user.userId,
       projectId,
       sourceFilename,
@@ -146,6 +177,7 @@ export function NewProjectPage() {
       report,
       processingStarted,
     });
+    if (!stored) setErr('Браузер не сохранил данные мастера. Не закрывайте страницу до завершения работы.');
   }, [
     user,
     projectId,
@@ -318,21 +350,8 @@ export function NewProjectPage() {
     }
   }
 
-  function recordProjectInHistory() {
-    if (!user || !projectId) return;
-    upsertProjectHistory({
-      projectId,
-      userId: user.userId,
-      title: payload.lab_title.trim() || sourceFilename || 'Лабораторная работа',
-      filename: sourceFilename || 'document.docx',
-      status: 'completed',
-    });
-    notifyProjectHistoryChanged();
-  }
-
   function finishAfterDownload() {
-    recordProjectInHistory();
-    if (user) clearWizardSession(user.userId);
+    if (user && projectId) clearWizardSession(user.userId, projectId);
     navigate('/');
   }
 
@@ -536,6 +555,9 @@ export function NewProjectPage() {
             </div>
             <div>
               <h2 className="text-lg font-semibold">Текст документа</h2>
+              {projectId && !docFile && !extracted && (
+                <p className="mt-2 text-sm text-zinc-600">Файл сохранён на сервере. Предпросмотр исходного текста недоступен. Проверьте реквизиты перед продолжением.</p>
+              )}
               {busy && !extracted && <p className="mt-2 text-sm text-zinc-500">Загрузка структуры…</p>}
               {extracted && (
                 <div className="mt-3 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm">
@@ -554,7 +576,7 @@ export function NewProjectPage() {
               </button>
               <button
                 type="button"
-                disabled={!extracted || busy}
+                disabled={(!extracted && (!projectId || !!docFile)) || busy}
                 onClick={() => {
                   if (!isProcessPayloadComplete(payload)) {
                     setErr('Заполните все обязательные поля.');
