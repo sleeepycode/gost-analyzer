@@ -67,6 +67,9 @@ export function AppShell() {
                     {panel === 'history' ? <ProjectHistoryPanel /> : (
                       <>
                         <p className="truncate border-b border-line px-2 pb-3 text-sm">{user.email}</p>
+                        <Link className="mt-2 block rounded-lg p-2 text-sm font-medium hover:bg-brand-light" to="/profile">
+                          Личный кабинет
+                        </Link>
                         <button className="mt-2 w-full rounded-lg p-2 text-left text-sm text-red-700 hover:bg-red-50"
                           onClick={() => { setPanel(null); logout(); }}>Выйти</button>
                       </>

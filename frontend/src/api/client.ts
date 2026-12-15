@@ -21,7 +21,7 @@ export function getApiBase(): string {
   return '';
 }
 
-async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = getAccessToken();
   const headers = new Headers(init?.headers);
   if (token && !headers.has('Authorization')) {
@@ -225,7 +225,7 @@ export async function updateProjectDraft(
   return parseJsonOrThrow(res) as Promise<ProjectDraftResponse>;
 }
 
-async function parseJsonOrThrow(res: Response): Promise<unknown> {
+export async function parseJsonOrThrow(res: Response): Promise<unknown> {
   const text = await res.text();
   let body: unknown;
   try {
