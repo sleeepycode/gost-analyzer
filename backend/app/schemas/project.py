@@ -45,6 +45,12 @@ class DocumentDraft(BaseModel):
     version: int = Field(default=1, ge=1)
 
 
+class ProjectExportRequest(BaseModel):
+    format: Literal["docx", "pdf"]
+    version: int = Field(ge=1, strict=True)
+    table_of_contents: bool | None = None
+
+
 class ProjectCreateRequest(BaseModel):
     user_id: str = Field(..., min_length=1)
     title: str = ""

@@ -7,6 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.services.document_export import MEDIA_TYPES, export_document
 from app.core.config import settings
 from app.core.errors import require_docx_upload, require_image_upload, raise_api_error
 from app.models.project import Project, ProjectSourceType, ProjectStatus
@@ -14,6 +17,7 @@ from app.models.task import DocumentTask, TaskStatus
 from app.schemas.project import (
     ProjectUploadResponse,
     ProjectCreateRequest,
+    ProjectExportRequest,
     ProjectCreateResponse,
     ProjectDraftResponse,
     ProjectDraftUpdateRequest,
@@ -273,6 +277,36 @@ def upload_project_additional_file(
         file_path=file_path,
         file_type=file_type,
     )
+
+
+@router.post("/{project_id}/export", response_class=FileResponse, responses={
+    200: {"content": {mime: {"schema": {"type": "string", "format": "binary"}} for mime in MEDIA_TYPES.values()}},
+})
+def export_project(
+    project_id: str,
+    body: ProjectExportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Скачать сохранённую версию черновика без запуска ML."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(404, "Проект не найден.")
+    _ensure_project_owner(project, current_user.id, "экспортировать отчёт")
+    if project.source_type != ProjectSourceType.BLANK.value:
+        raise HTTPException(422, "Экспорт доступен только для проектов редактора.")
+    draft = load_draft(project.id)
+    if draft is None:
+        raise HTTPException(404, "Черновик проекта не найден.")
+    if draft.project_id != project.id:
+        raise HTTPException(422, "Черновик не соответствует проекту.")
+    if draft.version != body.version:
+        raise HTTPException(409, detail={
+            "code": "draft_version_conflict",
+            "message": "Версия черновика изменилась. Обновите документ перед экспортом.",
+            "details": {"current_version": draft.version},
+        })
+    return export_document(draft, body)
 
 
 @router.post("/{project_id}/process", response_model=ProjectProcessResponse)
