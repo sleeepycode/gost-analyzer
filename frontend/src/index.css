@@ -4,40 +4,15 @@
 
 @layer base {
   body {
-    margin: 0;
-    min-height: 100vh;
-    color: #18181b;
-    background-color: #f5f3ff;
-    position: relative;
-    isolation: isolate;
+    @apply min-h-screen bg-canvas text-ink;
   }
 
-  /* Картинка фона — отдельным слоем, иначе градиент её перекрывает */
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: -2;
-    background-image: url('/assets/background.jpg');
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-brand;
   }
 
-  body::after {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background-image:
-      radial-gradient(ellipse 80% 50% at 10% -10%, rgba(147, 51, 234, 0.2), transparent),
-      radial-gradient(ellipse 60% 45% at 95% 5%, rgba(99, 102, 241, 0.14), transparent),
-      linear-gradient(180deg, rgba(250, 248, 255, 0.35) 0%, rgba(245, 243, 255, 0.5) 100%);
-  }
-
-  #root {
-    min-height: 100vh;
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0s !important; }
   }
 }
 
@@ -68,32 +43,39 @@
 }
 
 @layer components {
-  .glass-bar {
-    @apply border-white/60 bg-white/75 backdrop-blur-xl;
+  .nav-action {
+    @apply flex min-h-10 items-center justify-center gap-2 rounded-lg px-1 text-sm font-medium text-zinc-600 transition-colors hover:text-brand;
+  }
+
+  .nav-action[aria-current], .nav-action[aria-expanded="true"] {
+    @apply text-brand;
   }
 
   .card-panel {
-    @apply rounded-2xl border border-white/70 bg-white/90 shadow-lg shadow-violet-500/10 backdrop-blur-md;
+    @apply rounded-2xl border border-line bg-white shadow-[0_3px_12px_#25204a06];
   }
 
   .card-panel-muted {
-    @apply rounded-xl border border-violet-100/80 bg-violet-50/50 px-4 py-3 text-sm text-zinc-700;
+    @apply rounded-xl border border-line bg-canvas px-4 py-3 text-sm text-zinc-700;
+  }
+
+  .btn-primary, .btn-secondary {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-primary {
-    @apply rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white shadow-md shadow-brand/30 transition hover:bg-brand-dark hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50;
+    @apply bg-brand text-white shadow-sm hover:bg-brand-dark;
   }
 
   .btn-secondary {
-    @apply rounded-full border border-violet-200 bg-white/80 px-6 py-2.5 text-sm font-semibold text-brand transition hover:border-brand/40 hover:bg-violet-50 disabled:opacity-50;
+    @apply border border-line bg-white text-ink hover:border-brand/40 hover:bg-violet-50;
   }
 
   .input-field {
-    @apply w-full rounded-xl border border-violet-100 bg-white/90 px-3 py-2.5 text-sm text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-brand/40 focus:ring-2 focus:ring-brand/25;
+    @apply w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-ink outline-none transition placeholder:text-zinc-500 focus:border-brand focus:ring-2 focus:ring-brand/15;
   }
 
   .dropzone {
-    @apply flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-violet-200/90 bg-white/50 px-6 py-12 transition hover:border-brand/50 hover:bg-violet-50/40;
+    @apply flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-violet-200 bg-violet-50/40 px-6 py-12 transition hover:border-brand hover:bg-violet-50;
   }
-
 }

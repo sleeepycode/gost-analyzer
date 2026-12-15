@@ -88,17 +88,17 @@ export function RichSection({ section, saved, locked, register, update }: Props)
 
 const alignments = { left: 'Слева', center: 'По центру', right: 'Справа', justify: 'По ширине' };
 
-export function Formatting({ editor }: { editor: Editor }) {
+export function Formatting({ editor, defaults }: { editor: Editor; defaults: { fontFamily: string; fontSize: string } }) {
   useEditorState({ editor, selector: ctx => ctx.transactionNumber });
   const run = () => editor.chain().focus();
   return <>
     <button title="Отменить" onClick={() => run().undo().run()}>↶</button>
     <button title="Повторить" onClick={() => run().redo().run()}>↷</button>
-    <select aria-label="Шрифт" value={editor.getAttributes('textStyle').fontFamily || 'Times New Roman'}
+    <select aria-label="Шрифт" value={editor.getAttributes('textStyle').fontFamily || defaults.fontFamily}
       onChange={e => run().setFontFamily(e.target.value).run()}>
       {['Times New Roman', 'Arial', 'Calibri'].map(name => <option key={name}>{name}</option>)}
     </select>
-    <select aria-label="Размер" value={editor.getAttributes('textStyle').fontSize || '14pt'}
+    <select aria-label="Размер" value={editor.getAttributes('textStyle').fontSize || defaults.fontSize}
       onChange={e => run().setFontSize(e.target.value).run()}>
       {[10, 12, 14, 16, 18, 20, 24].map(size => <option key={size} value={size + 'pt'}>{size}</option>)}
     </select>

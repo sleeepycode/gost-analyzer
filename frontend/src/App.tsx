@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AppShell } from '@/layout/AppShell';
+import { ProfilePage } from '@/pages/ProfilePage';
 import { HomePage } from '@/pages/HomePage';
 import { LoginPage } from '@/pages/LoginPage';
 import { NewProjectPage } from '@/pages/NewProjectPage';
@@ -11,9 +12,11 @@ export default function App() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<HomePage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/project/new" element={<NewProjectPage />} />
         <Route path="/project/new/blank" element={<BlankReportPage />} />
+        <Route path="/project/:projectId/resume" element={<NewProjectPage />} />
         <Route path="/project/:projectId/edit" element={<BlankReportPage />} />
         <Route path="/project/:projectId" element={<ProjectPreviewPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

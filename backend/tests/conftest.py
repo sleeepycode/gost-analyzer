@@ -2,9 +2,36 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from docx import Document
 
+from app.core.db import Base, get_db
+from app.main import app
+from app.models.user import User
 from app.services import doc_service_client, ml_client, orchestrator
+
+
+@pytest.fixture
+def profile_client(monkeypatch):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)
+    with session() as db:
+        for uid in ("anna", "ivan"):
+            db.add(User(id=uid, email=uid + "@example.org", password_hash="unused", display_name=uid))
+        db.commit()
+
+    def override():
+        with session() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override)
+    with TestClient(app) as client:
+        yield client, session
+    engine.dispose()
 
 
 def _minimal_docx_bytes() -> bytes:

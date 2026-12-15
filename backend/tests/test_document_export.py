@@ -43,7 +43,7 @@ def project(tmp_path, monkeypatch):
 
     monkeypatch.setitem(app.dependency_overrides, get_db, override)
     with TestClient(app) as client:
-        response = client.post("/projects", json={"user_id": "owner", "title": "Отчёт / работа"})
+        response = client.post("/projects", headers=auth("owner"), json={"user_id": "owner", "title": "Отчёт / работа"})
         assert response.status_code == 201
         yield client, response.json()["project_id"]
     engine.dispose()

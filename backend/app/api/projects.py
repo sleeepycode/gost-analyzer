@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import Literal
 from pathlib import Path
 import shutil
 
@@ -15,6 +17,7 @@ from app.core.errors import require_docx_upload, require_image_upload, raise_api
 from app.models.project import Project, ProjectSourceType, ProjectStatus
 from app.models.task import DocumentTask, TaskStatus
 from app.schemas.project import (
+    ProjectListResponse, ProjectRenameRequest, ProjectSummary,
     ProjectUploadResponse,
     ProjectCreateRequest,
     ProjectExportRequest,
@@ -30,6 +33,7 @@ from app.schemas.project import (
     ApplySuggestionsBody,
     ApplySuggestionsResponse,
 )
+from app.services.project_catalog import list_for_user, summarize, touch_draft
 from app.services import orchestrator
 from app.services import project_metadata as pm
 from app.services.download_files import resolve_project_output
@@ -48,26 +52,63 @@ from app.services.task_pipeline import run_document_task_pipeline
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-def _ensure_project_owner(project: Project, user_id: str, action: str) -> None:
-    if not project.user_id:
-        raise HTTPException(status_code=403, detail=f"У проекта не задан владелец. {action} запрещено.")
-    if project.user_id != user_id:
-        raise HTTPException(status_code=403, detail=f"Нельзя {action} для проекта другого пользователя.")
+def _check_user(user: User, user_id: str | None) -> str:
+    if user_id is not None and user_id != user.id:
+        raise HTTPException(403, "Идентификатор не соответствует текущему пользователю.")
+    return user.id
+
+
+def _owned_project(project_id: str, db: Session, user: User, *, lock: bool = False) -> Project:
+    project = db.get(Project, project_id, with_for_update=lock)
+    if not project:
+        raise HTTPException(404, "Проект не найден.")
+    if project.user_id != user.id:
+        raise HTTPException(403, "Проект принадлежит другому пользователю.")
+    return project
+
+
+@router.get("")
+def list_projects(
+    q: str = Query("", max_length=255),
+    status: ProjectStatus | None = None,
+    source_type: ProjectSourceType | None = None,
+    sort: Literal["updated_at", "created_at", "title"] = "updated_at",
+    order: Literal["asc", "desc"] = "desc",
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ProjectListResponse:
+    return list_for_user(db, current_user.id, q, status, source_type, sort, order, limit, offset)
+
+
+@router.patch("/{project_id}")
+def rename_project(
+    project_id: str,
+    body: ProjectRenameRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ProjectSummary:
+    project = _owned_project(project_id, db, current_user, lock=True)
+    project.payload = {**(project.payload or {}), "display_title": body.title}
+    db.commit()
+    return summarize(project)
 
 
 @router.post("", response_model=ProjectCreateResponse, status_code=201)
 def create_blank_project(
     body: ProjectCreateRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     project = Project(
-        user_id=body.user_id,
+        user_id=_check_user(current_user, body.user_id),
         status=ProjectStatus.DRAFT,
         source_type=ProjectSourceType.BLANK.value,
         source_filename=None,
         source_path=None,
         metadata_path="",
-        payload=None,
+        payload={"draft_title": body.title.strip()},
     )
     db.add(project)
     db.flush()
@@ -101,6 +142,7 @@ def upload_project_file(
     file: UploadFile = File(...),
     user_id: str | None = Form(default=None),
     topic: str | None = Form(default=None, description="Тема работы для ML"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     if not file.filename:
@@ -108,7 +150,7 @@ def upload_project_file(
     require_docx_upload(file.filename)
 
     project = Project(
-        user_id=user_id,
+        user_id=_check_user(current_user, user_id),
         status=ProjectStatus.UPLOADED,
         source_type=ProjectSourceType.DOCX.value,
         source_filename=Path(file.filename).name,
@@ -150,10 +192,8 @@ def upload_project_file(
 
 
 @router.get("/{project_id}", response_model=ProjectStatusResponse)
-def get_project_status(project_id: str, db: Session = Depends(get_db)):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
+def get_project_status(project_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    project = _owned_project(project_id, db, current_user)
 
     return ProjectStatusResponse(
         project_id=project.id,
@@ -170,12 +210,11 @@ def get_project_status(project_id: str, db: Session = Depends(get_db)):
 def get_project_draft(
     project_id: str,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "читать черновик")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     draft = load_draft(project_id)
     if draft is None:
@@ -194,12 +233,11 @@ def update_project_draft(
     project_id: str,
     body: ProjectDraftUpdateRequest,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "изменять черновик")
+    project = _owned_project(project_id, db, current_user, lock=True)
+    _check_user(current_user, user_id)
 
     current_draft = load_draft(project_id)
     if current_draft is None:
@@ -222,10 +260,12 @@ def update_project_draft(
             "version": current_draft.version + 1,
         }
     )
+    touch_draft(project, next_draft.title_page.lab_title)
     draft_path = save_draft(next_draft)
     meta = pm.load(project)
     meta["draft_path"] = draft_path
     meta["draft_version"] = next_draft.version
+    meta["title"] = next_draft.title_page.lab_title.strip()
     pm.save(project, meta)
     db.commit()
 
@@ -242,12 +282,11 @@ def upload_project_additional_file(
     project_id: str,
     file: UploadFile = File(...),
     user_id: str = Form(...),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "загружать файлы")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
     if not file.filename:
         raise_api_error("invalid_file_format", "Имя файла отсутствует.")
     require_image_upload(file.filename)
@@ -270,6 +309,8 @@ def upload_project_additional_file(
     else:
         pm.set_input_file(meta, file_path)
     pm.save(project, meta)
+    project.updated_at = datetime.utcnow()
+    db.commit()
 
     return ProjectFileUploadResponse(
         project_id=project.id,
@@ -289,10 +330,7 @@ def export_project(
     db: Session = Depends(get_db),
 ):
     """Скачать сохранённую версию черновика без запуска ML."""
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(404, "Проект не найден.")
-    _ensure_project_owner(project, current_user.id, "экспортировать отчёт")
+    project = _owned_project(project_id, db, current_user)
     if project.source_type != ProjectSourceType.BLANK.value:
         raise HTTPException(422, "Экспорт доступен только для проектов редактора.")
     draft = load_draft(project.id)
@@ -306,7 +344,17 @@ def export_project(
             "message": "Версия черновика изменилась. Обновите документ перед экспортом.",
             "details": {"current_version": draft.version},
         })
-    return export_document(draft, body)
+    # A user can edit the report while the document service renders an older version.
+    db.commit()
+    response = export_document(draft, body)
+    project = _owned_project(project_id, db, current_user, lock=True)
+    latest = load_draft(project_id)
+    if latest and latest.version == body.version and project.status not in (
+        ProjectStatus.PROCESSING, ProjectStatus.ANALYZING
+    ):
+        project.status = ProjectStatus.READY
+        db.commit()
+    return response
 
 
 @router.post("/{project_id}/process", response_model=ProjectProcessResponse)
@@ -322,15 +370,14 @@ def process_project_document(
     reviewer_name: str = Form(...),
     discipline: str = Form(...),
     topic: str | None = Form(default=None, description="Тема для ML (если не задана при upload)"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Связка doc-service: extract → apply_ml_changes → download PDF + DOCX.
     """
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "запускать обработку")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     is_blank_project = str(project.source_type) == ProjectSourceType.BLANK.value
     docx_path = None if is_blank_project else resolve_primary_project_docx(project)
@@ -416,12 +463,11 @@ def process_project_document(
 def get_image_suggestions(
     project_id: str,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "смотреть подсказки")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     meta = pm.load(project)
     suggestions = build_image_suggestions_from_metadata(project.id, meta)
@@ -440,12 +486,11 @@ def apply_image_suggestions(
     project_id: str,
     body: ApplySuggestionsBody,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "применять подсказки")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     meta = pm.load(project)
     suggestions = meta.get("image_suggestions") or []
@@ -457,6 +502,8 @@ def apply_image_suggestions(
             applied.append(item["id"])
     meta["image_suggestions"] = suggestions
     pm.save(project, meta)
+    project.updated_at = datetime.utcnow()
+    db.commit()
 
     return ApplySuggestionsResponse(project_id=project.id, status=project.status.value, applied_ids=applied)
 
@@ -470,12 +517,11 @@ def download_project_result(
         alias='format',
         description='Формат: pdf или docx',
     ),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "скачать результат")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     fmt = format.lower().strip()
     path, media_type, filename = resolve_project_output(db, project_id, fmt)
@@ -485,27 +531,34 @@ def download_project_result(
 @router.delete("/{project_id}", response_model=ProjectDeleteResponse)
 def delete_project(
     project_id: str,
-    user_id: str = Query(..., description="Идентификатор пользователя"),
+    user_id: str | None = Query(None, description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "удалить проект")
+    project = _owned_project(project_id, db, current_user, lock=True)
+    _check_user(current_user, user_id)
 
-    related_tasks = db.execute(select(DocumentTask).where(DocumentTask.project_id == project_id)).scalars().all()
-    for task in related_tasks:
-        for file_path in [task.input_path, task.output_path, task.report_path]:
-            if file_path:
-                path = Path(file_path)
-                if path.exists():
-                    path.unlink()
+    if project.status in (ProjectStatus.PROCESSING, ProjectStatus.ANALYZING):
+        raise HTTPException(409, "Дождитесь окончания обработки проекта.")
+
+    root = Path(settings.projects_dir).resolve()
+    project_dir = root / project_id
+    if project_dir.resolve().parent != root or project_dir.is_symlink() or project_dir.resolve() != project_dir:
+        raise HTTPException(409, "Некорректный каталог проекта.")
+
+    tasks = db.scalars(select(DocumentTask).where(DocumentTask.project_id == project_id)).all()
+    for task in tasks:
+        # Only delete this task's own artifacts outside the project directory.
+        for directory, suffix in ((settings.input_dir, ".docx"), (settings.output_dir, ".docx"),
+                                  (settings.output_dir, ".pdf"), (settings.report_dir, ".json")):
+            folder = Path(directory).resolve()
+            path = folder / (task.id + suffix)
+            if path.parent == folder and task.user_id == current_user.id:
+                path.unlink(missing_ok=True)
         db.delete(task)
 
-    project_dir = Path(settings.projects_dir) / project_id
     if project_dir.exists():
         shutil.rmtree(project_dir)
-
     db.delete(project)
     db.commit()
     return ProjectDeleteResponse(project_id=project_id, status="deleted")
@@ -515,12 +568,11 @@ def delete_project(
 def analyze_project(
     project_id: str,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "запускать анализ")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     try:
         docx_path = resolve_primary_project_docx(project)
@@ -560,12 +612,11 @@ def analyze_project(
 def get_project_analysis(
     project_id: str,
     user_id: str = Query(..., description="Идентификатор пользователя"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    project = db.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Проект не найден.")
-    _ensure_project_owner(project, user_id, "смотреть анализ")
+    project = _owned_project(project_id, db, current_user)
+    _check_user(current_user, user_id)
 
     meta = pm.load(project)
     analysis = meta.get("analysis")
