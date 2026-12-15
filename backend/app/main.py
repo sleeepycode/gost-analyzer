@@ -1,10 +1,12 @@
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
+from app.api.academic import router as academic_router
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.api.tasks import router as tasks_router
@@ -29,6 +31,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(auth_router)
     app.include_router(users_router)
+    app.include_router(academic_router)
     app.include_router(tasks_router)
     app.include_router(projects_router)
 
@@ -61,7 +64,7 @@ def create_app() -> FastAPI:
             content={
                 'code': 'validation_error',
                 'message': 'Некорректные входные данные.',
-                'details': exc.errors(),
+                'details': jsonable_encoder(exc.errors()),
             },
         )
 
