@@ -372,6 +372,31 @@ export async function fetchTaskReportJson(
   return res.json() as Promise<Record<string, unknown>>;
 }
 
+export async function exportReport(
+  draft: DocumentDraft,
+  format: DownloadFormat,
+  includeContents: boolean,
+  signal: AbortSignal,
+) {
+  const res = await apiFetch(`${getApiBase()}/projects/${draft.project_id}/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format, version: draft.version, table_of_contents: includeContents }),
+    signal,
+  });
+  if (!res.ok) await parseJsonOrThrow(res);
+  const expected = format === 'pdf' ? 'application/pdf'
+    : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const blob = await res.blob();
+  if (!blob.size || blob.type.split(';')[0] !== expected) {
+    throw new Error('Вместо документа получен некорректный ответ. Проверьте подключение к серверу.');
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const filename = encoded ? decodeURIComponent(encoded) : (draft.title_page.lab_title.trim() || 'Отчёт') + '.' + format;
+  return { blob, filename: filename.replace(/[\\/:*?"<>|]/g, '_') };
+}
+
 export async function downloadProjectBlob(
   projectId: string,
   userId: string,

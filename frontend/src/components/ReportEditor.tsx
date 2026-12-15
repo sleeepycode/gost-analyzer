@@ -3,6 +3,7 @@ import type { Editor, JSONContent } from '@tiptap/react';
 import { uploadProjectFile, type DocumentDraft, type DraftTitlePage } from '@/api/client';
 import { Formatting, RichSection, toBlocks } from './RichSection';
 import './ReportEditor.css';
+import { ReportExport } from './ReportExport';
 import { MarginControls, readMargins, usePages } from './ReportPages';
 
 type ReportEditorProps = {
@@ -13,6 +14,7 @@ type ReportEditorProps = {
   warning: string;
   error: string;
   onSave: () => void;
+  prepareExport: () => Promise<DocumentDraft>;
   draft: DocumentDraft;
   projectId: string;
   userId: string;
@@ -26,7 +28,7 @@ const labels: Record<keyof DraftTitlePage, string> = {
   student_name: 'Выполнил(а)', reviewer_name: 'Проверил(а)',
 };
 
-export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, error, onSave, conflict, recovered, warning }: ReportEditorProps) {
+export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, error, onSave, conflict, recovered, warning, prepareExport }: ReportEditorProps) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
@@ -135,7 +137,9 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             : error ? 'Ошибка сохранения' : recovered ? 'Восстановлены местные правки'
             : dirty ? 'Есть изменения' : '✓ Сохранено'}
         </span>
-        <button className="btn-primary" title="Ctrl + S" disabled={locked || busy || !dirty} onClick={onSave}>Сохранить</button>
+        <button className="btn-secondary" title="Ctrl + S" disabled={locked || busy || !dirty} onClick={onSave}>Сохранить</button>
+        <ReportExport disabled={locked || busy} prepare={prepareExport}
+          defaultContents={settings.tableOfContents === true} />
       </header>
       <div className="report-tools">
         <button aria-pressed={outline} onClick={() => toggleOutline(!outline)}>☰ Структура</button>

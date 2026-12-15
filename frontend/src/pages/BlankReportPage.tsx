@@ -156,6 +156,7 @@ function DraftEditor({ remote, projectId, userId }: ProjectProps & { remote: Doc
       conflict={conflict} recovered={recovered && dirty}
       warning={backupFailed ? 'Не удалось создать резервную копию. Сохраните изменения перед выходом.'
         : historyFailed ? 'История недоступна. Сохраните ссылку на отчёт.' : ''}
-      error={conflict ? '' : error} onSave={session.save} onChange={session.change} />
+      error={conflict ? '' : error} onSave={session.save} onChange={session.change}
+      prepareExport={session.prepareExport} />
   </>;
 }

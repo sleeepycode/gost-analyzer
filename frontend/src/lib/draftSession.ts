@@ -102,6 +102,16 @@ export class DraftSession {
     }
   };
 
+  prepareExport = async () => {
+    if (this.state.busy) throw new Error('Дождитесь завершения сохранения.');
+    await this.save();
+    if (this.state.conflict) throw new Error('На сервере другая версия. Обновите черновик перед экспортом.');
+    if (this.state.error || this.state.dirty) {
+      throw new Error(this.state.error || 'Черновик изменился. Повторите экспорт.');
+    }
+    return this.state.draft;
+  };
+
   stop() {
     clearTimeout(this.timer);
   }
