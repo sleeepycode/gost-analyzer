@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
 from app.api.auth import router as auth_router
+from app.api.users import router as users_router
 from app.api.tasks import router as tasks_router
 from app.api.projects import router as projects_router
 from app.core.config import settings, ensure_dirs, get_cors_origins
@@ -27,6 +28,7 @@ def create_app() -> FastAPI:
         expose_headers=['Content-Disposition'],
     )
     app.include_router(auth_router)
+    app.include_router(users_router)
     app.include_router(tasks_router)
     app.include_router(projects_router)
 
