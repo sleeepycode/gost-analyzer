@@ -120,3 +120,75 @@ def test_download_word_via_api():
     assert 'demo_result.docx' in response.headers['content-disposition']
     doc = Document(BytesIO(response.content))
     assert doc.tables[0].cell(1, 1).text == '12 мс'
+
+
+@pytest.mark.parametrize('kind, heading', [
+    ('laboratory', 'Лабораторная работа'),
+    ('practical', 'Практическая работа'),
+    ('coursework', 'Курсовая работа'),
+])
+def test_profile_cover_and_typography(kind, heading):
+    draft = sample()
+    draft.title_page.lab_number = '№ 2'
+    draft.settings.update(
+        university='Технический университет', city='Казань', course=3,
+        studyProgram='Прикладная информатика', workType=kind,
+        fontFamily='Calibri', fontSizePt=16, lineSpacing=1.75, firstLineIndentCm=2,
+    )
+    doc = Document(export(draft))
+    lines = [p.text for p in doc.paragraphs]
+    assert lines[0] == 'Технический университет'
+    assert heading + ' № 2' in lines
+    assert 'Направление подготовки: Прикладная информатика' in lines
+    assert 'ИС-01, 3 курс' in lines
+    assert 'Выполнил(а): Иванов И. И.' in lines
+    assert 'Проверил(а): Петров П. П.' in lines
+    assert doc.sections[0].first_page_footer.paragraphs[0].text.startswith('Казань, ')
+    assert len(doc._element.xpath('//w:br[@w:type="page"]')) == 1
+    style = doc.styles['Normal']
+    assert style.font.name == 'Calibri' and style.font.size.pt == 16
+    assert style.paragraph_format.line_spacing == 1.75
+    assert style.paragraph_format.first_line_indent.cm == pytest.approx(2, abs=.01)
+    assert doc.styles['Heading 1'].font.name == 'Calibri'
+    run = next(p for p in doc.paragraphs if p.text.startswith('Среднее время')).runs[0]
+    assert run.font.name == 'Arial' and run.font.size.pt == 12
+
+
+def test_empty_profile_does_not_invent_academic_data(monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, 'university_name', 'Старый вуз')
+    monkeypatch.setattr(settings, 'city', 'Старый город')
+    draft = sample()
+    draft.title_page.lab_number = ''
+    draft.settings.update(university=' ', city='', course=None, studyProgram='', firstLineIndentCm=0)
+    doc = Document(export(draft))
+    lines = [p.text for p in doc.paragraphs]
+    assert 'Лабораторная работа' in lines
+    assert doc.sections[0].first_page_footer.paragraphs[0].text == str(settings.year)
+    assert 'Старый' not in ''.join(lines)
+    assert doc.styles['Normal'].paragraph_format.first_line_indent == 0
+    legacy = Document(export(sample()))
+    assert legacy.paragraphs[0].text == 'Старый вуз'
+    assert legacy.sections[0].first_page_footer.paragraphs[0].text == f'Старый город, {settings.year}'
+    assert legacy.styles['Normal'].font.name == settings.font_name
+
+
+def test_profile_without_cover():
+    draft = sample()
+    draft.settings.update(titlePage=False, university='Вуз', fontFamily='Arial', lineSpacing=2)
+    doc = Document(export(draft))
+    assert doc.paragraphs[0].text == 'Эксперимент'
+    assert doc.styles['Normal'].font.name == 'Arial'
+    assert doc.styles['Normal'].paragraph_format.line_spacing == 2
+
+
+@pytest.mark.parametrize('option', [
+    dict(workType='other'), dict(course=9), dict(fontSizePt=99),
+    dict(fontFamily='Unknown'), dict(lineSpacing=0), dict(firstLineIndentCm=-1),
+])
+def test_invalid_profile_settings(option):
+    draft = sample()
+    draft.settings.update(option)
+    with pytest.raises(ValueError):
+        export(draft)

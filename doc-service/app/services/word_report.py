@@ -12,7 +12,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from app.schemas.draft import DocumentDraft, DraftBlock
-from app.services.word_layout import configure, contents, element, list_id, title_page
+from app.services.word_layout import ReportOptions, configure, contents, element, list_id, title_page
 
 
 class Mark(BaseModel):
@@ -104,14 +104,13 @@ class WordReport:
         self.doc = Document()
         self.images = {item.get('image_id') or item.get('id'): item for item in draft.images}
         self.figures = 0
-        options = draft.settings
-        cover = options.get('titlePage') is True
-        configure(self.doc, options, cover)
+        options = ReportOptions.model_validate(draft.settings)
+        configure(self.doc, options)
         page = self.doc.sections[0]
         self.width = page.page_width - page.left_margin - page.right_margin
-        if cover:
-            title_page(self.doc, draft.title_page)
-        if options.get('tableOfContents') is True:
+        if options.cover:
+            title_page(self.doc, draft.title_page, options)
+        if options.toc:
             contents(self.doc, [s.title for s in draft.sections if s.title])
 
     def paragraph(self, p, node, compact=False):
