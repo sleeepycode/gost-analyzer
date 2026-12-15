@@ -20,6 +20,7 @@ from app.services.styles import (
     setup_document_styles,
 )
 from app.services.title_page_generator import generate_title_page
+from app.services.word_report import write_report
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,16 @@ def assemble_draft_document(project_id: str, draft: DocumentDraft) -> dict[str, 
     body_path = project_dir / f"{project_id}_draft_body.docx"
     gost_path = project_dir / f"{project_id}_draft_gost.docx"
     final_path = project_dir / f"{project_id}_final.docx"
+
+    if any(key in draft.settings for key in ('richSections', 'pageMargins', 'titlePage', 'tableOfContents')):
+        with NamedTemporaryFile(dir=project_dir, suffix='.docx', delete=False) as tmp:
+            staging = Path(tmp.name)
+        try:
+            write_report(draft, staging)
+            staging.replace(final_path)
+        finally:
+            staging.unlink(missing_ok=True)
+        return {"status": "completed", "project_id": project_id, "output_path": str(final_path)}
 
     try:
         _build_draft_body(draft, body_path)

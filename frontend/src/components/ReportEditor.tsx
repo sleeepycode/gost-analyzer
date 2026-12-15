@@ -1,115 +1,116 @@
-import { useState } from 'react';
-import { uploadProjectFile, type DocumentDraft, type DraftBlock, type DraftSection } from '@/api/client';
+import { useCallback, useRef, useState } from 'react';
+import type { Editor, JSONContent } from '@tiptap/react';
+import { uploadProjectFile, type DocumentDraft, type DraftTitlePage } from '@/api/client';
+import { Formatting, RichSection, toBlocks } from './RichSection';
+import './ReportEditor.css';
+import { ReportExport } from './ReportExport';
+import { MarginControls, readMargins, usePages } from './ReportPages';
 
 type ReportEditorProps = {
+  dirty: boolean;
+  busy: boolean;
+  conflict: boolean;
+  recovered: boolean;
+  warning: string;
+  error: string;
+  onSave: () => void;
+  prepareExport: () => Promise<DocumentDraft>;
   draft: DocumentDraft;
   projectId: string;
   userId: string;
   onChange: (draft: DocumentDraft) => void;
 };
 
-function makeBlockId(sectionId: string) {
-  return `${sectionId}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
 
-function updateSection(draft: DocumentDraft, sectionId: string, update: (section: DraftSection) => DraftSection) {
-  return {
-    ...draft,
-    sections: draft.sections.map((section) => (section.id === sectionId ? update(section) : section)),
-  };
-}
+const labels: Record<keyof DraftTitlePage, string> = {
+  faculty: 'Факультет', department: 'Кафедра', lab_number: 'Номер работы',
+  lab_title: 'Название работы', discipline: 'Дисциплина', student_group: 'Группа',
+  student_name: 'Выполнил(а)', reviewer_name: 'Проверил(а)',
+};
 
-export function ReportEditor({ draft, projectId, userId, onChange }: ReportEditorProps) {
+export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, error, onSave, conflict, recovered, warning, prepareExport }: ReportEditorProps) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
-  function updateTitle(value: string) {
-    onChange({
-      ...draft,
-      title_page: { ...draft.title_page, lab_title: value },
+
+  const [editors, setEditors] = useState(() => new Map<string, Editor>());
+  const [selected, select] = useState(draft.sections[0]?.id ?? '');
+  const editor = editors.get(selected);
+  const [outline, toggleOutline] = useState(() => window.innerWidth >= 1024);
+  const [details, toggleDetails] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const file = useRef<HTMLInputElement>(null);
+  const locked = uploading || conflict;
+  const { sections, settings, title_page: title } = draft;
+  const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
+  const cover = settings.titlePage === true;
+  const margins = readMargins(settings.pageMargins);
+  const pages = usePages(cover, margins, zoom);
+  const index = sections.findIndex(s => s.id === selected);
+  const words = sections.flatMap(section => section.blocks)
+    .flatMap(block => [block.text, block.caption, ...(block.rows?.flat() ?? [])])
+    .join(' ').match(/\S+/g)?.length ?? 0;
+
+  const register = useCallback((id: string, instance: Editor | null) => {
+    setEditors(previous => {
+      const next = new Map(previous);
+      if (instance) next.set(id, instance);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  function jump(id: string) {
+    select(id);
+    requestAnimationFrame(() => {
+      const area = document.getElementById('report-' + id);
+      area?.querySelector('input')?.focus({ preventScroll: true });
+      area?.querySelector('input')?.scrollIntoView({ block: 'center', inline: 'center' });
     });
   }
 
-  function updateSectionTitle(sectionId: string, value: string) {
-    onChange(updateSection(draft, sectionId, (section) => ({ ...section, title: value })));
+  function addSection() {
+    const id = 'section-' + crypto.randomUUID();
+    onChange({ ...draft, sections: [...sections, { id, title: 'Новый раздел', blocks: [] }] });
+    jump(id);
   }
 
-  function updateBlock(sectionId: string, blockId: string, value: string) {
-    onChange(
-      updateSection(draft, sectionId, (section) => ({
-        ...section,
-        blocks: section.blocks.map((block) => (block.id === blockId ? { ...block, text: value } : block)),
-      })),
-    );
+  function move(delta: number) {
+    const next = [...sections];
+    next.splice(index + delta, 0, ...next.splice(index, 1));
+    onChange({ ...draft, sections: next });
+    jump(selected);
   }
 
-  function addParagraph(sectionId: string) {
-    const nextBlock: DraftBlock = {
-      id: makeBlockId(sectionId),
-      type: 'paragraph',
-      text: '',
-    };
-    onChange(updateSection(draft, sectionId, (section) => ({ ...section, blocks: [...section.blocks, nextBlock] })));
+  function remove() {
+    if (!window.confirm('Удалить раздел вместе с содержимым?')) return;
+    const next = sections.filter(s => s.id !== selected);
+    const remaining = { ...rich };
+    delete remaining[selected];
+    onChange({ ...draft, sections: next, settings: { ...settings, richSections: remaining } });
+    jump(next[Math.min(index, next.length - 1)].id);
   }
 
-  function addHeading(sectionId: string) {
-    const nextBlock: DraftBlock = {
-      id: makeBlockId(sectionId),
-      type: 'heading',
-      text: '',
-    };
-    onChange(updateSection(draft, sectionId, (section) => ({ ...section, blocks: [...section.blocks, nextBlock] })));
+  function showCover() {
+    if (!cover) onChange({ ...draft, settings: { ...settings, titlePage: true } });
+    jump('');
   }
 
-  function addTable(sectionId: string) {
-    const nextBlock: DraftBlock = {
-      id: makeBlockId(sectionId),
-      type: 'table',
-      rows: [ ['', ''], ['', ''] ],
-    };
-    onChange(updateSection(draft, sectionId, (section) => ({ ...section, blocks: [...section.blocks, nextBlock] })));
+  function updateTitle(key: keyof DraftTitlePage, value: string) {
+    onChange({ ...draft, title_page: { ...title, [key]: value } });
   }
 
-  function updateTableCell(sectionId: string, blockId: string, rowIndex: number, cellIndex: number, value: string) {
-    onChange(
-      updateSection(draft, sectionId, (section) => ({
-        ...section,
-        blocks: section.blocks.map((block) => {
-          if (block.id !== blockId || block.type !== 'table') return block;
-          const rows = (block.rows ?? []).map((row) => [...row]);
-          if (!rows[rowIndex]) rows[rowIndex] = [];
-          rows[rowIndex][cellIndex] = value;
-          return { ...block, rows };
-        }),
-      })),
-    );
-  }
-
-  async function uploadImage(sectionId: string, file: File | undefined) {
-    if (!file) return;
+  async function uploadImage(image: File | undefined) {
+    if (!image || !editor) return;
     setUploading(true);
     setUploadError('');
     try {
-      const uploaded = await uploadProjectFile(projectId, file, userId);
-      const imageId = `${file.name}-${Date.now()}`;
-      const imageBlock: DraftBlock = {
-        id: makeBlockId(sectionId),
-        type: 'image',
-        image_id: imageId,
-        caption: file.name,
-      };
-      onChange(
-        updateSection(
-          {
-            ...draft,
-            images: [
-              ...draft.images,
-              { image_id: imageId, filename: file.name, path: uploaded.file_path, source: 'editor_upload' },
-            ],
-          },
-          sectionId,
-          (section) => ({ ...section, blocks: [...section.blocks, imageBlock] }),
-        ),
-      );
+      const uploaded = await uploadProjectFile(projectId, image, userId);
+      const imageId = crypto.randomUUID();
+      editor.commands.insertContent({ type: 'figureBlock', attrs: { imageId, caption: image.name } });
+      // Include both the inserted block and its uploaded file in one draft update.
+      const current = editor.getJSON();
+      const images = [...draft.images, { image_id: imageId, filename: image.name, path: uploaded.file_path, source: 'editor_upload' }];
+      updateContent(selected, current, images);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Не удалось загрузить изображение.');
     } finally {
@@ -117,122 +118,123 @@ export function ReportEditor({ draft, projectId, userId, onChange }: ReportEdito
     }
   }
 
-  function removeBlock(sectionId: string, blockId: string) {
-    onChange(
-      updateSection(draft, sectionId, (section) => ({
-        ...section,
-        blocks: section.blocks.filter((block) => block.id !== blockId),
-      })),
-    );
+  function updateContent(id: string, json: JSONContent, images = draft.images) {
+    onChange({
+      ...draft, images,
+      sections: sections.map(s => s.id === id ? { ...s, blocks: toBlocks(s, json) } : s),
+      settings: { ...settings, richSections: { ...rich, [id]: json } },
+    });
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <label className="mb-1 block text-sm font-medium text-zinc-700">Название работы</label>
-        <input
-          className="input-field"
-          value={draft.title_page.lab_title}
-          onChange={(event) => updateTitle(event.target.value)}
-          placeholder="Например: Исследование алгоритмов сортировки"
-        />
+    <div className="report-workspace">
+      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
+        <input aria-label="Название работы" className="min-w-0 flex-1 truncate rounded px-2 py-1 text-lg font-semibold focus:ring-2 focus:ring-brand"
+          disabled={locked} value={draft.title_page.lab_title} placeholder="Название работы"
+          onChange={event => updateTitle("lab_title", event.target.value)} />
+        <span role="status" className="text-xs text-zinc-600">
+          {conflict ? 'Конфликт версий' : uploading ? 'Загрузка…' : busy ? 'Сохранение…'
+            : error ? 'Ошибка сохранения' : recovered ? 'Восстановлены местные правки'
+            : dirty ? 'Есть изменения' : '✓ Сохранено'}
+        </span>
+        <button className="btn-secondary" title="Ctrl + S" disabled={locked || busy || !dirty} onClick={onSave}>Сохранить</button>
+        <ReportExport disabled={locked || busy} prepare={prepareExport}
+          defaultContents={settings.tableOfContents === true} />
+      </header>
+      <div className="report-tools">
+        <button aria-pressed={outline} onClick={() => toggleOutline(!outline)}>☰ Структура</button>
+        <button disabled={locked} onClick={showCover}>{cover ? 'Титульный лист' : '+ Титульный лист'}</button>
+        <button disabled={locked} onClick={addSection}>+ Раздел</button>
+        <select aria-label="Активный раздел" value={selected} onChange={e => jump(e.target.value)}>
+          {cover && <option value="">Титульный лист</option>}
+          {sections.map((s, i) => <option key={s.id} value={s.id}>{s.title || 'Раздел ' + (i + 1)}</option>)}
+        </select>
+        <button className="ml-auto" aria-pressed={details} onClick={() => toggleDetails(!details)}>Поля и сведения</button>
       </div>
-
-      <div className="space-y-5">
-        {draft.sections.map((section) => (
-          <section key={section.id} className="rounded-2xl border border-violet-100 bg-white/70 p-5">
-            <input
-              className="mb-4 w-full border-0 bg-transparent text-lg font-semibold text-zinc-900 outline-none focus:ring-0"
-              value={section.title}
-              onChange={(event) => updateSectionTitle(section.id, event.target.value)}
-              aria-label={`Название раздела ${section.id}`}
-            />
-
-            <div className="space-y-3">
-              {section.blocks.length === 0 && (
-                <p className="rounded-xl bg-violet-50/70 px-4 py-3 text-sm text-zinc-500">
-                  В этом разделе пока нет текста.
-                </p>
-              )}
-              {section.blocks.map((block) => (
-                <div key={block.id} className="flex gap-2">
-                  {block.type === 'table' ? (
-                    <div className="min-w-0 flex-1 overflow-x-auto rounded-xl border border-zinc-200 p-3">
-                      <table className="w-full border-collapse text-sm">
-                        <tbody>
-                          {(block.rows ?? []).map((row, rowIndex) => (
-                            <tr key={`${block.id}-${rowIndex}`}>
-                              {row.map((cell, cellIndex) => (
-                                <td key={`${block.id}-${rowIndex}-${cellIndex}`} className="border border-zinc-200 p-1">
-                                  <input
-                                    className="w-full px-2 py-1 outline-none focus:ring-1 focus:ring-brand/30"
-                                    value={cell}
-                                    onChange={(event) =>
-                                      updateTableCell(section.id, block.id, rowIndex, cellIndex, event.target.value)
-                                    }
-                                    placeholder="Ячейка"
-                                  />
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : block.type === 'image' ? (
-                    <div className="min-w-0 flex-1 rounded-xl border border-violet-100 bg-violet-50/50 px-4 py-3 text-sm">
-                      <p className="font-medium text-zinc-800">Изображение добавлено</p>
-                      <p className="mt-1 text-xs text-zinc-500">{block.caption || block.image_id}</p>
-                    </div>
-                  ) : (
-                    <textarea
-                      className={`input-field min-h-28 resize-y ${block.type === 'heading' ? 'min-h-16 font-semibold' : ''}`}
-                      value={block.text ?? ''}
-                      onChange={(event) => updateBlock(section.id, block.id, event.target.value)}
-                      placeholder={block.type === 'heading' ? 'Введите заголовок' : 'Введите текст абзаца'}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    className="self-start rounded-lg px-2 py-2 text-sm text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                    onClick={() => removeBlock(section.id, block.id)}
-                    aria-label="Удалить абзац"
-                    title="Удалить абзац"
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
+      {editor && selected && <fieldset className="report-tools" disabled={locked}
+        onMouseDown={event => { if ((event.target as Element).closest('button')) event.preventDefault(); }}>
+        <Formatting editor={editor} />
+        <button onClick={() => editor.chain().focus().setParagraph().run()}>¶ Абзац</button>
+        <button onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>Заголовок</button>
+        <button onClick={() => editor.chain().focus().insertTable({ rows: 2, cols: 2, withHeaderRow: false }).run()}>▦ Таблица</button>
+        <button onClick={() => file.current?.click()}>▧ Изображение</button>
+        <input hidden ref={file} type="file" accept=".png,.jpg,.jpeg" onChange={e => {
+          void uploadImage(e.target.files?.[0]);
+          e.currentTarget.value = '';
+        }} />
+        <button onClick={() => editor.chain().focus().insertContent({ type: 'pageBreak' }).run()}>Разрыв</button>
+      </fieldset>}
+      {warning && <p role="alert" className="bg-amber-50 px-4 py-2 text-sm text-amber-900">{warning}</p>}
+      {(error || uploadError) && <p role="alert" className="bg-red-50 px-4 py-2 text-sm text-red-700">{error || uploadError}</p>}
+      <div className="report-body">
+        {outline && <nav aria-label="Структура отчёта" className="report-side">
+          <h2>Структура</h2>
+          {cover && <button aria-current={!selected} onClick={() => jump('')}>Титульный лист</button>}
+          {sections.map((s, i) => (
+            <button key={s.id} aria-current={selected === s.id} onClick={() => jump(s.id)}>
+              <span className="mr-3 tabular-nums opacity-60">{String(i + 1).padStart(2, '0')}</span>
+              {s.title || 'Без названия'}
+            </button>
+          ))}
+          <fieldset disabled={locked} className="mt-4 border-t pt-2">
+            {index >= 0 && <>
+              <button disabled={index === 0} onClick={() => move(-1)}>↑ Выше</button>
+              <button disabled={index === sections.length - 1} onClick={() => move(1)}>↓ Ниже</button>
+              <button disabled={sections.length <= 1} onClick={remove}>Удалить раздел</button>
+            </>}
+            <button onClick={addSection}>+ Новый раздел</button>
+          </fieldset>
+        </nav>}
+        <div className="report-canvas" ref={pages.canvas}>
+          <div className="page-strip" style={pages.style}>
+          {Array.from({ length: pages.total }, (_, i) => (
+            <div className="sheet-step" key={i} style={{ top: 'calc(' + i + ' * var(--step))' }} aria-hidden="true">
+              <div className="sheet-face">{cover && !i ? null : i + 1}</div>
             </div>
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary px-4 py-2" onClick={() => addParagraph(section.id)}>
-                + Абзац
-              </button>
-              <button type="button" className="btn-secondary px-4 py-2" onClick={() => addHeading(section.id)}>
-                + Заголовок
-              </button>
-              <button type="button" className="btn-secondary px-4 py-2" onClick={() => addTable(section.id)}>
-                + Таблица
-              </button>
-              <label className={`btn-secondary cursor-pointer px-4 py-2 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
-                {uploading ? 'Загрузка…' : '+ Изображение'}
-                <input
-                  type="file"
-                  accept=".png,.jpg,.jpeg"
-                  className="hidden"
-                  disabled={uploading}
-                  onChange={(event) => {
-                    void uploadImage(section.id, event.target.files?.[0]);
-                    event.currentTarget.value = '';
-                  }}
-                />
+          ))}
+          {cover && <fieldset disabled={locked} className="report-paper report-cover" id="report-"
+            onFocus={() => select('')}>
+            {(Object.keys(labels) as Array<keyof DraftTitlePage>).map(key => (
+              <label key={key} className={'cover-' + key}>
+                <span>{labels[key]}</span>
+                <input value={title[key]} onChange={e => updateTitle(key, e.target.value)} placeholder="Заполнить" />
               </label>
-            </div>
-          </section>
-        ))}
+            ))}
+          </fieldset>}
+          <div className={cover ? 'page-flow with-cover' : 'page-flow'} ref={pages.flow}>
+            {sections.map(section => (
+              <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
+                <input disabled={locked} className="mb-3 w-full bg-transparent text-center font-bold"
+                  value={section.title} placeholder="Название раздела" aria-label="Название раздела"
+                  onChange={e => onChange({ ...draft, sections: sections.map(s =>
+                    s.id === section.id ? { ...s, title: e.target.value } : s) })} />
+                <RichSection section={section} saved={rich[section.id]} locked={locked} register={register}
+                  update={json => updateContent(section.id, json)} />
+              </section>
+            ))}
+            <div className="page-end" aria-hidden="true" />
+          </div>
+          </div>
+        </div>
+        {details && <aside className="report-side">
+          <h2>О документе</h2>
+          <p>Разделов: {draft.sections.length}</p>
+          <p>Версия черновика: {draft.version}</p>
+          <MarginControls value={margins} disabled={locked} change={pageMargins =>
+            onChange({ ...draft, settings: { ...settings, pageMargins } })} />
+          <p className="mt-5 text-zinc-500">Для изменения ширины столбца потяните за его правую границу.</p>
+        </aside>}
       </div>
-      {uploadError && <p className="text-sm text-red-600">{uploadError}</p>}
+      <footer className="report-tools">
+        <button aria-label="Предыдущая страница" disabled={pages.current === 1} onClick={() => pages.go(pages.current - 1)}>↑</button>
+        <span className="tabular-nums">Страница {pages.current} из {pages.total}</span>
+        <button aria-label="Следующая страница" disabled={pages.current === pages.total} onClick={() => pages.go(pages.current + 1)}>↓</button>
+        <span>Слов в блоках: {words}</span>
+        <span className="ml-auto">А4</span>
+        <button aria-label="Уменьшить масштаб" disabled={zoom <= 50} onClick={() => setZoom(zoom - 10)}>−</button>
+        <button title="Сбросить масштаб" onClick={() => setZoom(100)}>{zoom}%</button>
+        <button aria-label="Увеличить масштаб" disabled={zoom >= 150} onClick={() => setZoom(zoom + 10)}>+</button>
+      </footer>
     </div>
   );
 }
