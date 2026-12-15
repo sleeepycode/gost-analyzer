@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/react';
 import { uploadProjectFile, type DocumentDraft, type DraftTitlePage } from '@/api/client';
+import { reportStyle, workTypes } from '@/lib/reportAutofill';
 import { Formatting, RichSection, toBlocks } from './RichSection';
 import './ReportEditor.css';
 import { ReportExport } from './ReportExport';
@@ -43,6 +44,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const { sections, settings, title_page: title } = draft;
   const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
   const cover = settings.titlePage === true;
+  const typography = reportStyle(settings);
+  const workType = Object.entries(workTypes).find(([key]) => key === settings.workType)?.[1];
   const margins = readMargins(settings.pageMargins);
   const pages = usePages(cover, margins, zoom);
   const index = sections.findIndex(s => s.id === selected);
@@ -153,7 +156,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
       </div>
       {editor && selected && <fieldset className="report-tools" disabled={locked}
         onMouseDown={event => { if ((event.target as Element).closest('button')) event.preventDefault(); }}>
-        <Formatting editor={editor} />
+        <Formatting editor={editor} defaults={typography} />
         <button onClick={() => editor.chain().focus().setParagraph().run()}>¶ Абзац</button>
         <button onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>Заголовок</button>
         <button onClick={() => editor.chain().focus().insertTable({ rows: 2, cols: 2, withHeaderRow: false }).run()}>▦ Таблица</button>
@@ -194,14 +197,19 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           ))}
           {cover && <fieldset disabled={locked} className="report-paper report-cover" id="report-"
             onFocus={() => select('')}>
+            {typeof settings.university === 'string' && settings.university && (
+              <p className="mb-3 break-words font-bold">{settings.university}</p>
+            )}
+            {workType && <p className="mb-3 font-bold">{workType}</p>}
             {(Object.keys(labels) as Array<keyof DraftTitlePage>).map(key => (
               <label key={key} className={'cover-' + key}>
                 <span>{labels[key]}</span>
                 <input value={title[key]} onChange={e => updateTitle(key, e.target.value)} placeholder="Заполнить" />
               </label>
             ))}
+            {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
-          <div className={cover ? 'page-flow with-cover' : 'page-flow'} ref={pages.flow}>
+          <div className={cover ? 'page-flow with-cover' : 'page-flow'} ref={pages.flow} style={typography}>
             {sections.map(section => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
                 <input disabled={locked} className="mb-3 w-full bg-transparent text-center font-bold"
@@ -218,6 +226,9 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         </div>
         {details && <aside className="report-side">
           <h2>О документе</h2>
+          {workType && <p>{workType}</p>}
+          {typeof settings.studyProgram === 'string' && <p className="break-words">{settings.studyProgram}</p>}
+          {typeof settings.course === 'number' && <p>Курс: {settings.course}</p>}
           <p>Разделов: {draft.sections.length}</p>
           <p>Версия черновика: {draft.version}</p>
           <MarginControls value={margins} disabled={locked} change={pageMargins =>

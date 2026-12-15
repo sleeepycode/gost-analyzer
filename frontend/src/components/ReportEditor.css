@@ -55,6 +55,9 @@
   margin-left: 35%; text-align: left;
 }
 .page-flow .tiptap { min-height: 1.6em; outline: none; overflow-wrap: anywhere; }
+.page-flow .tiptap > p:not([style*="text-align: center"], [style*="text-align: right"], [style*="text-align: left"]) {
+  text-indent: var(--report-indent, 0);
+}
 .page-flow .tiptap:focus { box-shadow: -2px 0 #e9d5ff; }
 .page-flow .tiptap > p:only-child:has(> br:only-child)::before {
   content: 'Начните писать…'; float: left; height: 0; color: #a1a1aa; pointer-events: none;
