@@ -231,3 +231,12 @@
 }
 .tiptap figure { cursor: pointer; }
 .tiptap figure.ProseMirror-selectednode { outline: 2px solid #7953c8; }
+.report-side .outline-heading {
+  margin-left: .9rem;
+  width: calc(100% - .9rem);
+  border-left: 1px solid #ddd6fe;
+  border-radius: 0 .4rem .4rem 0;
+  font-size: .8rem;
+  color: #52525b;
+}
+.outline-entry ~ .outline-empty { display: none; }
