@@ -44,6 +44,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const locked = uploading || conflict;
   const { sections, settings, title_page: title } = draft;
   const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
+  const numbered = settings.sectionNumbering === true;
   const cover = settings.titlePage === true;
   const typography = reportStyle(settings);
   const workType = Object.entries(workTypes).find(([key]) => key === settings.workType)?.[1];
@@ -149,10 +150,12 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
       <div className="report-tools">
         <button aria-pressed={outline} onClick={() => toggleOutline(!outline)}>☰ Структура</button>
         <button disabled={locked} onClick={showCover}>{cover ? 'Титульный лист' : '+ Титульный лист'}</button>
+        <button disabled={locked} aria-pressed={numbered} onClick={() =>
+          onChange({ ...draft, settings: { ...settings, sectionNumbering: !numbered } })}>Нумерация разделов</button>
         <button disabled={locked} onClick={addSection}>+ Раздел</button>
         <select aria-label="Активный раздел" value={selected} onChange={e => jump(e.target.value)}>
           {cover && <option value="">Титульный лист</option>}
-          {sections.map((s, i) => <option key={s.id} value={s.id}>{s.title || 'Раздел ' + (i + 1)}</option>)}
+          {sections.map((s, i) => <option key={s.id} value={s.id}>{numbered ? (i + 1) + ' ' : ''}{s.title || 'Без названия'}</option>)}
         </select>
         <button className="ml-auto" aria-pressed={details} onClick={() => toggleDetails(!details)}>Поля и сведения</button>
       </div>
@@ -211,10 +214,11 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
-          <div className={cover ? 'page-flow with-cover' : 'page-flow'} ref={pages.flow} style={typography}>
-            {sections.map(section => (
+          <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-numbered={numbered} ref={pages.flow} style={typography}>
+            {sections.map((section, i) => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
                 <label className="section-heading" data-title={section.title || 'Название раздела'}>
+                  {numbered && <span aria-hidden="true">{i + 1}</span>}
                   <textarea rows={1} disabled={locked}
                     onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
                     value={section.title} placeholder="Название раздела" aria-label="Название раздела"
