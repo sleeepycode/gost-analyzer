@@ -231,3 +231,38 @@ def test_caption_sequences_across_sections():
         'Таблица 1 — Замеры', 'Рисунок 1 — Схема', 'Рисунок 2 — График', 'Таблица 2 — Итоги']
     assert labels[0]._p.getnext() == doc.tables[0]._tbl
     assert labels[0].paragraph_format.keep_with_next
+
+
+def test_equation_image_width_and_forward_links():
+    draft = sample()
+    draft.settings['sourceIds'] = ['second', 'first']
+    draft.bibliography = ['Книга Б', 'Книга А']
+    data = BytesIO()
+    Image.new('RGB', (40, 20), 'blue').save(data, format='PNG')
+    draft.images = [dict(image_id='photo', data_base64=base64.b64encode(data.getvalue()).decode())]
+    nodes = draft.settings['richSections']['s']['content']
+    nodes[-1]['attrs'] = dict(referenceId='grid')
+    nodes.append(dict(type='figureBlock', attrs=dict(imageId='photo', widthMm=65)))
+    nodes.insert(0, dict(type='paragraph', content=[
+        dict(type='equation', attrs=dict(latex=r'\frac{x^2}{2}')),
+        *[dict(type='crossReference', attrs=dict(target=key))
+          for key in ('source:first', 'table:grid', 'figure:photo')],
+    ]))
+    doc = Document(export(draft))
+    assert round(doc.inline_shapes[0].width.mm) == 65
+    assert '<m:f>' in doc._element.xml and '<m:sSup>' in doc._element.xml
+    assert doc._element.xpath('//w:hyperlink/w:r/w:t/text()') == ['[2]', 'Таблица 1', 'Рисунок 1']
+    anchors = doc._element.xpath('//w:hyperlink/@w:anchor')
+    assert len(set(anchors)) == 3
+    assert set(anchors) <= set(doc._element.xpath('//w:bookmarkStart/@w:name'))
+
+
+@pytest.mark.parametrize('node', [
+    dict(type='equation', attrs=dict(latex='')),
+    dict(type='crossReference', attrs=dict(target='source:missing')),
+])
+def test_invalid_inline_objects(node):
+    draft = sample()
+    draft.settings['richSections']['s']['content'][0]['content'] = [node]
+    with pytest.raises(ValueError):
+        export(draft)

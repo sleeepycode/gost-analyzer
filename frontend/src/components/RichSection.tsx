@@ -1,5 +1,9 @@
+import { reference } from './ReportReferences';
+import { Plugin } from '@tiptap/pm/state';
+import { equation, EquationButton } from './ReportEquation';
 import { useEffect } from 'react';
-import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
+import { ReportFigure } from './ReportFigure';
+import { ReactNodeViewRenderer, EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
 import { Extension, Node } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit, TableView } from '@tiptap/extension-table';
@@ -17,8 +21,25 @@ class CaptionedTable extends TableView {
 
 const tableCaption = Extension.create({
   name: 'tableCaption',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      appendTransaction(transactions, _, state) {
+        if (!transactions.some(t => t.docChanged)) return null;
+        const seen = new Set<string>();
+        const tr = state.tr;
+        state.doc.descendants((node, pos) => {
+          if (node.type.name !== 'table') return;
+          const id = node.attrs.referenceId;
+          if (!id || seen.has(id)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, referenceId: crypto.randomUUID() });
+          seen.add(id);
+        });
+        return tr.docChanged ? tr : null;
+      },
+    })];
+  },
   addGlobalAttributes() {
     return [{ types: ['table'], attributes: {
+      referenceId: { default: null, rendered: false },
       caption: {
         default: '',
         parseHTML: element => element.getAttribute('data-caption') ?? '',
@@ -30,7 +51,8 @@ const tableCaption = Extension.create({
 
 const figure = Node.create({
   name: 'figureBlock', group: 'block', atom: true,
-  addAttributes: () => ({ imageId: { default: '' }, caption: { default: '' } }),
+  addAttributes: () => ({ widthMm: { default: 120 }, imageId: { default: '' }, caption: { default: '' } }),
+  addNodeView: () => ReactNodeViewRenderer(ReportFigure),
   renderHTML: ({ node }) => ['figure', { 'data-caption': node.attrs.caption }, node.attrs.caption || 'Изображение'],
 });
 const pageBreak = Node.create({
@@ -56,6 +78,7 @@ function fromBlock(block: DraftBlock): JSONContent {
 }
 
 function plain(node: JSONContent): string {
+  if (node.type === 'equation') return node.attrs?.latex ?? '';
   if (node.type === 'hardBreak') return '\n';
   return node.text ?? node.content?.map(plain).join(['paragraph', 'heading'].includes(node.type ?? '') ? '' : '\n') ?? '';
 }
@@ -84,14 +107,17 @@ type Props = {
 };
 
 export function RichSection({ section, saved, locked, register, update }: Props) {
+  const initial = saved ?? { type: 'doc', content: section.blocks.length ? section.blocks.map(fromBlock) : [paragraph()] };
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: false, horizontalRule: false, codeBlock: false }),
-      TextStyleKit, tableCaption, figure, pageBreak,
+      TextStyleKit, reference, equation, tableCaption, figure, pageBreak,
       TextAlign.configure({ types: ['paragraph', 'heading'] }),
       TableKit.configure({ table: { View: CaptionedTable, resizable: true, cellMinWidth: 48, handleWidth: 7 } }),
     ],
-    content: saved ?? { type: 'doc', content: section.blocks.length ? section.blocks.map(fromBlock) : [paragraph()] },
+    content: { ...initial, content: initial.content?.map((node, i) =>
+      node.type === 'table' && !node.attrs?.referenceId
+        ? { ...node, attrs: { ...node.attrs, referenceId: section.id + ':' + i } } : node) },
     editorProps: { attributes: { role: 'textbox', 'aria-label': 'Текст раздела', 'aria-multiline': 'true' } },
     onUpdate: ({ editor }) => {
       const json = editor.getJSON();
@@ -140,8 +166,14 @@ export function Formatting({ editor, defaults }: { editor: Editor; defaults: { f
     ))}
     <button title="Вернуть оформление текста по умолчанию"
       onClick={() => run().unsetAllMarks().run()}>Сбросить стиль</button>
+    <EquationButton editor={editor} />
     <button title="Маркированный список" onClick={() => run().toggleBulletList().run()}>• Список</button>
     <button title="Нумерованный список" onClick={() => run().toggleOrderedList().run()}>1. Список</button>
+    {object === 'figureBlock' && <label className="flex items-center gap-2">Ширина, мм
+      <input type="range" min="10" max="190" step="1" value={editor.getAttributes(object).widthMm}
+        onChange={e => editor.commands.updateAttributes(object, { widthMm: e.target.valueAsNumber })} />
+      <output>{editor.getAttributes(object).widthMm}</output>
+    </label>}
     {object && <label className="flex items-center gap-2">
       {object === 'table' ? 'Подпись таблицы' : 'Подпись рисунка'}
       <input className="rounded border px-2 py-1" placeholder="Название без номера"

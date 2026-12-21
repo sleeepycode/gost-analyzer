@@ -6,11 +6,13 @@ from pathlib import Path
 import re
 
 from docx import Document
+from docx.oxml.ns import qn
 from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
 from docx.shared import Cm, Emu, Mm, Pt
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from app.services.report_math import equation
 from app.schemas.draft import DocumentDraft, DraftBlock
 from app.services.word_layout import ReportOptions, configure, contents, element, list_id, title_page
 
@@ -110,6 +112,8 @@ class WordReport:
     def __init__(self, draft):
         self.doc = Document()
         self.images = {item.get('image_id') or item.get('id'): item for item in draft.images}
+        self.targets = {}
+        self.links = []
         self.figures = 0
         self.tables = 0
         self.number_captions = draft.settings.get('captionNumbering') is True
@@ -122,6 +126,30 @@ class WordReport:
         if options.toc:
             contents(self.doc, [title for title in section_titles(draft) if title])
 
+    def bookmark(self, p, key, label):
+        if key in self.targets:
+            return
+        identifier = str(len(self.targets) + 1)
+        name = 'report_' + identifier
+        self.targets[key] = (name, label)
+        p._p.append(element('bookmarkStart', id=identifier, name=name))
+        p._p.append(element('bookmarkEnd', id=identifier))
+
+    def resolve_links(self):
+        for link, key in self.links:
+            if not isinstance(key, str) or key not in self.targets:
+                raise ValueError('Ссылка указывает на удалённый объект. Замените её в редакторе.')
+            name, label = self.targets[key]
+            link.set(qn('w:anchor'), name)
+            run = element('r')
+            props = element('rPr')
+            props.append(element('color', val='24559B'))
+            run.append(props)
+            text = element('t')
+            text.text = label
+            run.append(text)
+            link.append(run)
+
     def paragraph(self, p, node, compact=False):
         if node.type == 'heading':
             p.style = 'Heading 3' if node.attrs.get('level') == 3 else 'Heading 2'
@@ -133,7 +161,14 @@ class WordReport:
         if compact or (align and align != 'justify'):
             p.paragraph_format.first_line_indent = Pt(0)
         for child in node.content:
-            inline(p, child)
+            if child.type == 'equation':
+                p._p.append(equation(child.attrs.get('latex')))
+            elif child.type == 'crossReference':
+                link = element('hyperlink')
+                p._p.append(link)
+                self.links.append((link, child.attrs.get('target')))
+            else:
+                inline(p, child)
 
     def table(self, node):
         cells, ncols, widths = table_plan(node.content)
@@ -166,6 +201,9 @@ class WordReport:
                 if data.type == 'tableHeader':
                     for run in p.runs:
                         run.bold = True
+        key = node.attrs.get('referenceId')
+        if key:
+            self.bookmark(table.cell(0, 0).paragraphs[0], f'table:{key}', f'Таблица {self.tables}')
         if all(c.type == 'tableHeader' for c in node.content[0].content):
             table.rows[0]._tr.get_or_add_trPr().append(element('tblHeader'))
 
@@ -186,9 +224,13 @@ class WordReport:
         p.paragraph_format.first_line_indent = Pt(0)
         p.paragraph_format.line_spacing = 1.0
         p.paragraph_format.keep_with_next = True
-        size = min(self.width, Mm(180) * width / height, Mm(120))
+        requested = node.attrs.get('widthMm', 120)
+        if type(requested) not in (int, float) or not 10 <= requested <= 190:
+            raise ValueError('Ширина изображения должна быть от 10 до 190 мм.')
+        size = min(self.width, Mm(180) * width / height, Mm(requested))
         p.add_run().add_picture(stream, width=Emu(int(size)))
         self.figures += 1
+        self.bookmark(p, 'figure:' + str(node.attrs.get('imageId')), f'Рисунок {self.figures}')
         caption = str(node.attrs.get('caption') or item.get('caption') or '').strip()
         if self.number_captions:
             caption = f'Рисунок {self.figures} — {caption or "Изображение"}'
@@ -249,7 +291,9 @@ def write_report(draft: DocumentDraft, output: Path):
         else:
             children = (legacy_node(block) for block in section.blocks)
         subsection = 0
-        for child in children:
+        for position, child in enumerate(children):
+            if child.type == 'table' and not child.attrs.get('referenceId'):
+                child.attrs['referenceId'] = f'{section.id}:{position}'
             if numbered and child.type == 'heading':
                 subsection += 1
                 child.content.insert(0, Node(type='text', text=f'{index}.{subsection} '))
@@ -257,5 +301,9 @@ def write_report(draft: DocumentDraft, output: Path):
     if draft.bibliography:
         report.doc.add_heading('Список использованных источников', 1)
         for i, text in enumerate(draft.bibliography, 1):
-            report.doc.add_paragraph(f'{i}. {text}')
+            p = report.doc.add_paragraph(f'{i}. {text}')
+            ids = draft.settings.get('sourceIds')
+            key = ids[i-1] if isinstance(ids, list) and len(ids) >= i else f'legacy-{i-1}'
+            report.bookmark(p, f'source:{key}', f'[{i}]')
+    report.resolve_links()
     report.doc.save(output)
