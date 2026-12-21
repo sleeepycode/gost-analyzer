@@ -99,6 +99,13 @@ def table_plan(rows):
     return cells, columns, widths
 
 
+def section_titles(draft):
+    numbered = draft.settings.get('sectionNumbering') is True
+    for index, section in enumerate(draft.sections, 1):
+        title = section.title.strip()
+        yield f'{index} {title or "Без названия"}' if numbered else title
+
+
 class WordReport:
     def __init__(self, draft):
         self.doc = Document()
@@ -111,7 +118,7 @@ class WordReport:
         if options.cover:
             title_page(self.doc, draft.title_page, options)
         if options.toc:
-            contents(self.doc, [s.title for s in draft.sections if s.title])
+            contents(self.doc, [title for title in section_titles(draft) if title])
 
     def paragraph(self, p, node, compact=False):
         if node.type == 'heading':
@@ -218,18 +225,23 @@ def write_report(draft: DocumentDraft, output: Path):
     rich = draft.settings.get('richSections', {})
     if not isinstance(rich, dict):
         raise ValueError('Некорректный формат richSections.')
-    for section in draft.sections:
-        if section.title.strip():
-            report.doc.add_heading(section.title.strip(), 1)
+    numbered = draft.settings.get('sectionNumbering') is True
+    for index, (section, title) in enumerate(zip(draft.sections, section_titles(draft)), 1):
+        if title:
+            report.doc.add_heading(title, 1)
         if section.id in rich:
             root = Node.model_validate(rich[section.id])
             if root.type != 'doc':
                 raise ValueError('Ожидался документ Tiptap.')
-            for child in root.content:
-                report.block(child)
+            children = root.content
         else:
-            for block in section.blocks:
-                report.block(legacy_node(block))
+            children = (legacy_node(block) for block in section.blocks)
+        subsection = 0
+        for child in children:
+            if numbered and child.type == 'heading':
+                subsection += 1
+                child.content.insert(0, Node(type='text', text=f'{index}.{subsection} '))
+            report.block(child)
     if draft.bibliography:
         report.doc.add_heading('Список использованных источников', 1)
         for i, text in enumerate(draft.bibliography, 1):

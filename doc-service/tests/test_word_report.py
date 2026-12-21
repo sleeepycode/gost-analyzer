@@ -192,3 +192,20 @@ def test_invalid_profile_settings(option):
     draft.settings.update(option)
     with pytest.raises(ValueError):
         export(draft)
+
+
+def test_section_numbers_with_rich_and_plain_headings():
+    draft = DocumentDraft(project_id='demo', settings={
+        'sectionNumbering': True,
+        'richSections': {'a': dict(type='doc', content=[
+            dict(type='heading', content=[dict(type='text', text=title)])
+            for title in ('Цель', 'Задачи')
+        ])},
+    }, sections=[
+        dict(id='a', title='Введение'),
+        dict(id='b', title='Опыт', blocks=[dict(id='h', type='heading', text='Ход работы')]),
+    ])
+    doc = Document(export(draft))
+    assert [p.text for p in doc.paragraphs if p.style.name.startswith('Heading')] == [
+        '1 Введение', '1.1 Цель', '1.2 Задачи', '2 Опыт', '2.1 Ход работы']
+    assert draft.sections[0].title == 'Введение'
