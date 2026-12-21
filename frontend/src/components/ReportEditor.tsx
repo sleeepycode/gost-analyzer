@@ -36,6 +36,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const [editors, setEditors] = useState(() => new Map<string, Editor>());
   const [selected, select] = useState(draft.sections[0]?.id ?? '');
   const editor = editors.get(selected);
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLocaleLowerCase();
   const [outline, toggleOutline] = useState(() => window.innerWidth >= 1024);
   const [details, toggleDetails] = useState(false);
   const [manualZoom, setZoom] = useState<number | null>(null);
@@ -65,6 +67,15 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
       return next;
     });
   }, []);
+
+  function jumpHeading(id: string, offset: number) {
+    const target = editors.get(id);
+    if (!target) return;
+    select(id);
+    target.commands.focus(offset + 1, { scrollIntoView: false });
+    const heading = target.view.nodeDOM(offset);
+    if (heading instanceof HTMLElement) heading.scrollIntoView({ block: 'center' });
+  }
 
   function jump(id: string) {
     select(id);
@@ -181,14 +192,28 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         {outline && <nav aria-label="Структура отчёта" className="report-side">
           <h2>Структура</h2>
           {cover && <button aria-current={!selected} onClick={() => jump('')}>Титульный лист</button>}
-          {sections.map((s, i) => (
-            <button key={s.id} aria-current={selected === s.id} onClick={() => jump(s.id)}>
-              <span className="mr-3 tabular-nums opacity-60">{String(i + 1).padStart(2, '0')}</span>
-              {s.title || 'Без названия'}
-            </button>
-          ))}
+          <input type="search" aria-label="Поиск по структуре" placeholder="Найти заголовок"
+            className="mb-2 w-full rounded-lg border px-2 py-2" value={query} onChange={e => setQuery(e.target.value)} />
+          {sections.map((s, i) => {
+            const headings: { offset: number; label: string }[] = [];
+            editors.get(s.id)?.state.doc.forEach((node, offset) => {
+              if (node.type.name !== 'heading') return;
+              const prefix = numbered ? (i + 1) + '.' + (headings.length + 1) + ' ' : '';
+              headings.push({ offset, label: prefix + (node.textContent || 'Без названия') });
+            });
+            const label = (numbered ? (i + 1) + ' ' : '') + (s.title || 'Без названия');
+            const matches = label.toLocaleLowerCase().includes(search);
+            const visible = matches ? headings : headings.filter(h => h.label.toLocaleLowerCase().includes(search));
+            if (!matches && !visible.length) return null;
+            return <div key={s.id} className="outline-entry">
+              <button aria-current={selected === s.id} onClick={() => jump(s.id)}>{label}</button>
+              {visible.map(h => <button key={h.offset} className="outline-heading"
+                onClick={() => jumpHeading(s.id, h.offset)}>{h.label}</button>)}
+            </div>;
+          })}
+          {search && <p className="outline-empty p-2">Заголовки не найдены</p>}
           <fieldset disabled={locked} className="mt-4 border-t pt-2">
-            {index >= 0 && <>
+            {index >= 0 && !search && <>
               <button disabled={index === 0} onClick={() => move(-1)}>↑ Выше</button>
               <button disabled={index === sections.length - 1} onClick={() => move(1)}>↓ Ниже</button>
               <button disabled={sections.length <= 1} onClick={remove}>Удалить раздел</button>
