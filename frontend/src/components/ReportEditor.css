@@ -230,11 +230,20 @@
 .page-flow[data-captions=true] .tiptap table[data-caption]:not([data-caption=""])::before {
   content: "Таблица " counter(grid-table) " — " attr(data-caption);
 }
-.page-flow[data-captions=true] .tiptap figure::before {
+.page-flow[data-captions=true] .tiptap figure figcaption::before {
   counter-increment: illustration;
   content: "Рисунок " counter(illustration) " — ";
 }
-.tiptap figure { cursor: pointer; }
+.page-flow .tiptap figure {
+  cursor: pointer;
+  background: white;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 12pt;
+}
+.tiptap figure img { display: block; margin: auto; max-width: 100%; max-height: 180mm; object-fit: contain; }
+.tiptap figure figcaption { margin-top: 4pt; }
 .tiptap figure.ProseMirror-selectednode { outline: 2px solid #7953c8; }
 .report-side .outline-heading {
   margin-left: .9rem;

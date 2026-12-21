@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
+import { ReportFigure } from './ReportFigure';
+import { ReactNodeViewRenderer, EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
 import { Extension, Node } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TableKit, TableView } from '@tiptap/extension-table';
@@ -30,7 +31,8 @@ const tableCaption = Extension.create({
 
 const figure = Node.create({
   name: 'figureBlock', group: 'block', atom: true,
-  addAttributes: () => ({ imageId: { default: '' }, caption: { default: '' } }),
+  addAttributes: () => ({ widthMm: { default: 120 }, imageId: { default: '' }, caption: { default: '' } }),
+  addNodeView: () => ReactNodeViewRenderer(ReportFigure),
   renderHTML: ({ node }) => ['figure', { 'data-caption': node.attrs.caption }, node.attrs.caption || 'Изображение'],
 });
 const pageBreak = Node.create({
@@ -142,6 +144,11 @@ export function Formatting({ editor, defaults }: { editor: Editor; defaults: { f
       onClick={() => run().unsetAllMarks().run()}>Сбросить стиль</button>
     <button title="Маркированный список" onClick={() => run().toggleBulletList().run()}>• Список</button>
     <button title="Нумерованный список" onClick={() => run().toggleOrderedList().run()}>1. Список</button>
+    {object === 'figureBlock' && <label className="flex items-center gap-2">Ширина, мм
+      <input type="range" min="10" max="190" step="1" value={editor.getAttributes(object).widthMm}
+        onChange={e => editor.commands.updateAttributes(object, { widthMm: e.target.valueAsNumber })} />
+      <output>{editor.getAttributes(object).widthMm}</output>
+    </label>}
     {object && <label className="flex items-center gap-2">
       {object === 'table' ? 'Подпись таблицы' : 'Подпись рисунка'}
       <input className="rounded border px-2 py-1" placeholder="Название без номера"

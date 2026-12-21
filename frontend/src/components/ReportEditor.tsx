@@ -4,6 +4,7 @@ import { uploadProjectFile, type DocumentDraft, type DraftTitlePage } from '@/ap
 import { reportStyle, workTypes } from '@/lib/reportAutofill';
 import { Formatting, RichSection, toBlocks } from './RichSection';
 import './ReportEditor.css';
+import { PictureContext } from './ReportFigure';
 import { ReportExport } from './ReportExport';
 import { MarginControls, readMargins, usePages } from './ReportPages';
 
@@ -122,12 +123,14 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
     setUploading(true);
     setUploadError('');
     try {
-      const uploaded = await uploadProjectFile(projectId, image, userId);
+      if (image.size > 12_000_000) throw new Error('Для экспорта выберите изображение до 12 МБ.');
       const imageId = crypto.randomUUID();
+      const filename = imageId + '.' + image.name.split('.').pop();
+      const uploaded = await uploadProjectFile(projectId, new File([image], filename, { type: image.type }), userId);
       editor.commands.insertContent({ type: 'figureBlock', attrs: { imageId, caption: image.name } });
       // Include both the inserted block and its uploaded file in one draft update.
       const current = editor.getJSON();
-      const images = [...draft.images, { image_id: imageId, filename: image.name, path: uploaded.file_path, source: 'editor_upload' }];
+      const images = [...draft.images, { image_id: imageId, filename, path: uploaded.file_path, source: 'editor_upload' }];
       updateContent(selected, current, images);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Не удалось загрузить изображение.');
@@ -242,6 +245,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
+          <PictureContext.Provider value={{ project: projectId, images: draft.images }}>
           <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-captions={captions} data-numbered={numbered} ref={pages.flow} style={typography}>
             {sections.map((section, i) => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
@@ -259,6 +263,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             <div className="page-end" aria-hidden="true" />
           </div>
+          </PictureContext.Provider>
           </div>
         </div>
         {details && <aside className="report-side">
