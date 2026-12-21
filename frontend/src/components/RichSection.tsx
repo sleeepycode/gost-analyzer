@@ -1,3 +1,5 @@
+import { reference } from './ReportReferences';
+import { Plugin } from '@tiptap/pm/state';
 import { equation, EquationButton } from './ReportEquation';
 import { useEffect } from 'react';
 import { ReportFigure } from './ReportFigure';
@@ -19,8 +21,25 @@ class CaptionedTable extends TableView {
 
 const tableCaption = Extension.create({
   name: 'tableCaption',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      appendTransaction(transactions, _, state) {
+        if (!transactions.some(t => t.docChanged)) return null;
+        const seen = new Set<string>();
+        const tr = state.tr;
+        state.doc.descendants((node, pos) => {
+          if (node.type.name !== 'table') return;
+          const id = node.attrs.referenceId;
+          if (!id || seen.has(id)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, referenceId: crypto.randomUUID() });
+          seen.add(id);
+        });
+        return tr.docChanged ? tr : null;
+      },
+    })];
+  },
   addGlobalAttributes() {
     return [{ types: ['table'], attributes: {
+      referenceId: { default: null, rendered: false },
       caption: {
         default: '',
         parseHTML: element => element.getAttribute('data-caption') ?? '',
@@ -88,14 +107,17 @@ type Props = {
 };
 
 export function RichSection({ section, saved, locked, register, update }: Props) {
+  const initial = saved ?? { type: 'doc', content: section.blocks.length ? section.blocks.map(fromBlock) : [paragraph()] };
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: false, horizontalRule: false, codeBlock: false }),
-      TextStyleKit, equation, tableCaption, figure, pageBreak,
+      TextStyleKit, reference, equation, tableCaption, figure, pageBreak,
       TextAlign.configure({ types: ['paragraph', 'heading'] }),
       TableKit.configure({ table: { View: CaptionedTable, resizable: true, cellMinWidth: 48, handleWidth: 7 } }),
     ],
-    content: saved ?? { type: 'doc', content: section.blocks.length ? section.blocks.map(fromBlock) : [paragraph()] },
+    content: { ...initial, content: initial.content?.map((node, i) =>
+      node.type === 'table' && !node.attrs?.referenceId
+        ? { ...node, attrs: { ...node.attrs, referenceId: section.id + ':' + i } } : node) },
     editorProps: { attributes: { role: 'textbox', 'aria-label': 'Текст раздела', 'aria-multiline': 'true' } },
     onUpdate: ({ editor }) => {
       const json = editor.getJSON();

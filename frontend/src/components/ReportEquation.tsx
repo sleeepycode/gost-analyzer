@@ -10,14 +10,15 @@ const examples = [String.raw`\frac{a}{b}`, String.raw`\sqrt{x^2+y^2}`, String.ra
 export const equation = Node.create({
   name: 'equation', group: 'inline', inline: true, atom: true,
   addAttributes: () => ({ latex: { default: '' } }),
-  renderHTML({ node }) {
+  renderHTML: ({ node }) => ['span', {}, String(node.attrs.latex)],
+  addNodeView: () => ({ node }) => {
     const span = document.createElement('span');
     span.className = 'report-equation';
     const latex = String(node.attrs.latex).slice(0, 1000);
     span.title = latex;
     try { katex.render(latex, span, options); }
     catch { span.textContent = latex || 'Формула'; }
-    return span;
+    return { dom: span, ignoreMutation: () => true };
   },
 });
 

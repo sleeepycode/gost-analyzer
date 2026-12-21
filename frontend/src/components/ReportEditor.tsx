@@ -1,3 +1,4 @@
+import { ReferenceContext, SourcePanel, targets } from './ReportReferences';
 import { useCallback, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/react';
 import { uploadProjectFile, type DocumentDraft, type DraftTitlePage } from '@/api/client';
@@ -47,6 +48,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const locked = uploading || conflict;
   const { sections, settings, title_page: title } = draft;
   const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
+  const [showSources, setShowSources] = useState(false);
+  const links = targets(draft, rich);
   const captions = settings.captionNumbering === true;
   const numbered = settings.sectionNumbering === true;
   const cover = settings.titlePage === true;
@@ -174,10 +177,16 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           {cover && <option value="">Титульный лист</option>}
           {sections.map((s, i) => <option key={s.id} value={s.id}>{numbered ? (i + 1) + ' ' : ''}{s.title || 'Без названия'}</option>)}
         </select>
-        <button className="ml-auto" aria-pressed={details} onClick={() => toggleDetails(!details)}>Поля и сведения</button>
+        <button aria-pressed={showSources} onClick={() => {setShowSources(!showSources); toggleDetails(false);}}>Источники</button>
+        <button className="ml-auto" aria-pressed={details} onClick={() => {toggleDetails(!details); setShowSources(false);}}>Поля и сведения</button>
       </div>
       {editor && selected && <fieldset className="report-tools" disabled={locked}
         onMouseDown={event => { if ((event.target as Element).closest('button')) event.preventDefault(); }}>
+        <select aria-label="Перекрёстная ссылка" value="" disabled={!links.length}
+          onChange={e => editor.chain().focus().insertContent({ type: 'crossReference', attrs: { target: e.target.value } }).run()}>
+          <option value="" disabled>Ссылка на…</option>
+          {links.map((link, i) => <option key={i} value={link.id}>{link.label} · {link.title}</option>)}
+        </select>
         <Formatting editor={editor} defaults={typography} />
         <button onClick={() => editor.chain().focus().setParagraph().run()}>¶ Абзац</button>
         <button onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}>Заголовок</button>
@@ -245,6 +254,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
+          <ReferenceContext.Provider value={links}>
           <PictureContext.Provider value={{ project: projectId, images: draft.images }}>
           <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-captions={captions} data-numbered={numbered} ref={pages.flow} style={typography}>
             {sections.map((section, i) => (
@@ -261,11 +271,19 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
                   update={json => updateContent(section.id, json)} />
               </section>
             ))}
+            {draft.bibliography?.length > 0 && <div className="break-words">
+              <h2 className="my-3 text-center font-bold">Список использованных источников</h2>
+              {draft.bibliography.map((text, i) => <p key={i}>{i + 1}. {text}</p>)}
+            </div>}
             <div className="page-end" aria-hidden="true" />
           </div>
           </PictureContext.Provider>
+          </ReferenceContext.Provider>
           </div>
         </div>
+        {showSources && <aside className="report-side"><fieldset disabled={locked}>
+          <SourcePanel draft={draft} change={onChange} />
+        </fieldset></aside>}
         {details && <aside className="report-side">
           <h2>О документе</h2>
           {workType && <p>{workType}</p>}
