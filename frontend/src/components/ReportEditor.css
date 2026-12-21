@@ -158,12 +158,14 @@
 }
 /* The mirror sets the height without measuring the textarea on every keystroke. */
 .section-heading { display: grid; break-inside: avoid; }
-.page-flow[data-numbered=true] { counter-reset: chapter; }
 .page-flow[data-numbered=true] section {
   counter-increment: chapter;
   counter-reset: subsection;
 }
 .page-flow[data-numbered=true] .section-heading {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: .5em;
 }
@@ -182,11 +184,13 @@
 .section-heading::before { content: attr(data-title); visibility: hidden; }
 .section-heading textarea {
   width: 100%;
+  max-width: 100%;
   resize: none;
   overflow: hidden;
   background: transparent;
   text-align: inherit;
 }
+.page-flow[data-numbered=true] .section-heading textarea { width: 0; min-width: 100%; }
 .section-heading textarea:focus { outline: 1px solid #e9d5ff; }
 .page-flow .tiptap .tableWrapper { overflow: visible; }
 .page-flow .tiptap tr, .page-flow .tiptap figure { break-inside: avoid; }
@@ -212,3 +216,32 @@
     background: white;
   }
 }
+.page-flow { counter-reset: chapter illustration grid-table; }
+.page-flow .tiptap table::before {
+  display: table-caption;
+  caption-side: top;
+  content: attr(data-caption);
+  overflow-wrap: anywhere;
+}
+.page-flow[data-captions=true] .tiptap table::before {
+  counter-increment: grid-table;
+  content: "Таблица " counter(grid-table);
+}
+.page-flow[data-captions=true] .tiptap table[data-caption]:not([data-caption=""])::before {
+  content: "Таблица " counter(grid-table) " — " attr(data-caption);
+}
+.page-flow[data-captions=true] .tiptap figure::before {
+  counter-increment: illustration;
+  content: "Рисунок " counter(illustration) " — ";
+}
+.tiptap figure { cursor: pointer; }
+.tiptap figure.ProseMirror-selectednode { outline: 2px solid #7953c8; }
+.report-side .outline-heading {
+  margin-left: .9rem;
+  width: calc(100% - .9rem);
+  border-left: 1px solid #ddd6fe;
+  border-radius: 0 .4rem .4rem 0;
+  font-size: .8rem;
+  color: #52525b;
+}
+.outline-entry ~ .outline-empty { display: none; }

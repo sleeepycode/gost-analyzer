@@ -36,6 +36,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const [editors, setEditors] = useState(() => new Map<string, Editor>());
   const [selected, select] = useState(draft.sections[0]?.id ?? '');
   const editor = editors.get(selected);
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLocaleLowerCase();
   const [outline, toggleOutline] = useState(() => window.innerWidth >= 1024);
   const [details, toggleDetails] = useState(false);
   const [manualZoom, setZoom] = useState<number | null>(null);
@@ -44,6 +46,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const locked = uploading || conflict;
   const { sections, settings, title_page: title } = draft;
   const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
+  const captions = settings.captionNumbering === true;
   const numbered = settings.sectionNumbering === true;
   const cover = settings.titlePage === true;
   const typography = reportStyle(settings);
@@ -64,6 +67,15 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
       return next;
     });
   }, []);
+
+  function jumpHeading(id: string, offset: number) {
+    const target = editors.get(id);
+    if (!target) return;
+    select(id);
+    target.commands.focus(offset + 1, { scrollIntoView: false });
+    const heading = target.view.nodeDOM(offset);
+    if (heading instanceof HTMLElement) heading.scrollIntoView({ block: 'center' });
+  }
 
   function jump(id: string) {
     select(id);
@@ -152,6 +164,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         <button disabled={locked} onClick={showCover}>{cover ? 'Титульный лист' : '+ Титульный лист'}</button>
         <button disabled={locked} aria-pressed={numbered} onClick={() =>
           onChange({ ...draft, settings: { ...settings, sectionNumbering: !numbered } })}>Нумерация разделов</button>
+        <button disabled={locked} aria-pressed={captions} onClick={() =>
+          onChange({ ...draft, settings: { ...settings, captionNumbering: !captions } })}>Нумерация подписей</button>
         <button disabled={locked} onClick={addSection}>+ Раздел</button>
         <select aria-label="Активный раздел" value={selected} onChange={e => jump(e.target.value)}>
           {cover && <option value="">Титульный лист</option>}
@@ -178,14 +192,28 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         {outline && <nav aria-label="Структура отчёта" className="report-side">
           <h2>Структура</h2>
           {cover && <button aria-current={!selected} onClick={() => jump('')}>Титульный лист</button>}
-          {sections.map((s, i) => (
-            <button key={s.id} aria-current={selected === s.id} onClick={() => jump(s.id)}>
-              <span className="mr-3 tabular-nums opacity-60">{String(i + 1).padStart(2, '0')}</span>
-              {s.title || 'Без названия'}
-            </button>
-          ))}
+          <input type="search" aria-label="Поиск по структуре" placeholder="Найти заголовок"
+            className="mb-2 w-full rounded-lg border px-2 py-2" value={query} onChange={e => setQuery(e.target.value)} />
+          {sections.map((s, i) => {
+            const headings: { offset: number; label: string }[] = [];
+            editors.get(s.id)?.state.doc.forEach((node, offset) => {
+              if (node.type.name !== 'heading') return;
+              const prefix = numbered ? (i + 1) + '.' + (headings.length + 1) + ' ' : '';
+              headings.push({ offset, label: prefix + (node.textContent || 'Без названия') });
+            });
+            const label = (numbered ? (i + 1) + ' ' : '') + (s.title || 'Без названия');
+            const matches = label.toLocaleLowerCase().includes(search);
+            const visible = matches ? headings : headings.filter(h => h.label.toLocaleLowerCase().includes(search));
+            if (!matches && !visible.length) return null;
+            return <div key={s.id} className="outline-entry">
+              <button aria-current={selected === s.id} onClick={() => jump(s.id)}>{label}</button>
+              {visible.map(h => <button key={h.offset} className="outline-heading"
+                onClick={() => jumpHeading(s.id, h.offset)}>{h.label}</button>)}
+            </div>;
+          })}
+          {search && <p className="outline-empty p-2">Заголовки не найдены</p>}
           <fieldset disabled={locked} className="mt-4 border-t pt-2">
-            {index >= 0 && <>
+            {index >= 0 && !search && <>
               <button disabled={index === 0} onClick={() => move(-1)}>↑ Выше</button>
               <button disabled={index === sections.length - 1} onClick={() => move(1)}>↓ Ниже</button>
               <button disabled={sections.length <= 1} onClick={remove}>Удалить раздел</button>
@@ -214,7 +242,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
-          <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-numbered={numbered} ref={pages.flow} style={typography}>
+          <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-captions={captions} data-numbered={numbered} ref={pages.flow} style={typography}>
             {sections.map((section, i) => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
                 <label className="section-heading" data-title={section.title || 'Название раздела'}>
@@ -240,6 +268,27 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           {typeof settings.course === 'number' && <p>Курс: {settings.course}</p>}
           <p>Разделов: {draft.sections.length}</p>
           <p>Версия черновика: {draft.version}</p>
+          <fieldset disabled={locked} className="mt-4 space-y-3 border-t pt-3">
+            <legend className="font-medium">Основной текст</legend>
+            <label className="block">Шрифт отчёта
+              <select className="w-full rounded border p-1" value={typography.fontFamily}
+                onChange={e => onChange({ ...draft, settings: { ...settings, fontFamily: e.target.value } })}>
+                {['Times New Roman', 'Arial', 'Calibri'].map(font => <option key={font}>{font}</option>)}
+              </select>
+            </label>
+            {([
+              ['fontSizePt', 'Размер, пт', parseFloat(typography.fontSize), [10, 12, 14, 16, 18, 20, 24]],
+              ['lineSpacing', 'Интервал', typography.lineHeight, [1, 1.15, 1.5, 2, 2.5, 3]],
+              ['firstLineIndentCm', 'Отступ, см', parseFloat(typography['--report-indent']), [0, .5, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]],
+            ] as const).map(([key, name, value, options]) =>
+              <label key={key} className="flex items-center justify-between">{name}
+                <select className="rounded border p-1" value={value}
+                  onChange={e => onChange({ ...draft, settings: { ...settings, [key]: Number(e.target.value) } })}>
+                  {Array.from(new Set<number>([...options, value])).sort((a, b) => a - b).map(n =>
+                    <option key={n} value={n}>{n.toLocaleString('ru-RU')}</option>)}
+                </select>
+              </label>)}
+          </fieldset>
           <MarginControls value={margins} disabled={locked} change={pageMargins =>
             onChange({ ...draft, settings: { ...settings, pageMargins } })} />
           <p className="mt-5 text-zinc-500">Для изменения ширины столбца потяните за его правую границу.</p>

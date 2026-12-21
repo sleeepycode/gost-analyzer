@@ -209,3 +209,25 @@ def test_section_numbers_with_rich_and_plain_headings():
     assert [p.text for p in doc.paragraphs if p.style.name.startswith('Heading')] == [
         '1 Введение', '1.1 Цель', '1.2 Задачи', '2 Опыт', '2.1 Ход работы']
     assert draft.sections[0].title == 'Введение'
+
+
+def test_caption_sequences_across_sections():
+    data = BytesIO()
+    Image.new('RGB', (32, 16), 'green').save(data, format='PNG')
+    draft = sample()
+    draft.settings['captionNumbering'] = True
+    nodes = draft.settings['richSections']['s']['content']
+    nodes[-1]['attrs'] = dict(caption='Замеры')
+    nodes.append(dict(type='figureBlock', attrs=dict(imageId='i', caption='Схема')))
+    draft.images = [dict(image_id='i', data_base64=base64.b64encode(data.getvalue()).decode())]
+    from app.schemas.draft import DraftSection
+    draft.sections.append(DraftSection(id='next', blocks=[
+        dict(id='i2', type='image', image_id='i', caption='График'),
+        dict(id='t2', type='table', rows=[['1']], caption='Итоги'),
+    ]))
+    doc = Document(export(draft))
+    labels = [p for p in doc.paragraphs if p.style.name == 'Caption']
+    assert [p.text for p in labels] == [
+        'Таблица 1 — Замеры', 'Рисунок 1 — Схема', 'Рисунок 2 — График', 'Таблица 2 — Итоги']
+    assert labels[0]._p.getnext() == doc.tables[0]._tbl
+    assert labels[0].paragraph_format.keep_with_next
