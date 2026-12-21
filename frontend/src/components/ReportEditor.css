@@ -254,3 +254,5 @@
   color: #52525b;
 }
 .outline-entry ~ .outline-empty { display: none; }
+.report-equation { display: inline-block; cursor: pointer; max-width: 100%; vertical-align: middle; overflow: auto; }
+.report-equation.ProseMirror-selectednode { outline: 2px solid #7953c8; background: #f5f3ff; }
