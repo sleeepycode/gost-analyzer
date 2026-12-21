@@ -158,6 +158,21 @@
 }
 /* The mirror sets the height without measuring the textarea on every keystroke. */
 .section-heading { display: grid; break-inside: avoid; }
+.page-flow[data-numbered=true] { counter-reset: chapter; }
+.page-flow[data-numbered=true] section {
+  counter-increment: chapter;
+  counter-reset: subsection;
+}
+.page-flow[data-numbered=true] .section-heading {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: .5em;
+}
+.page-flow[data-numbered=true] .section-heading textarea,
+.page-flow[data-numbered=true] .section-heading::before { grid-column: 2; }
+.page-flow[data-numbered=true] .tiptap > :is(h1, h2, h3, h4, h5, h6)::before {
+  counter-increment: subsection;
+  content: counter(chapter) "." counter(subsection) " ";
+}
 .section-heading::before, .section-heading textarea {
   grid-area: 1 / 1;
   min-width: 0;
