@@ -44,6 +44,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const locked = uploading || conflict;
   const { sections, settings, title_page: title } = draft;
   const rich = (settings.richSections ?? {}) as Record<string, JSONContent>;
+  const captions = settings.captionNumbering === true;
   const numbered = settings.sectionNumbering === true;
   const cover = settings.titlePage === true;
   const typography = reportStyle(settings);
@@ -152,6 +153,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         <button disabled={locked} onClick={showCover}>{cover ? 'Титульный лист' : '+ Титульный лист'}</button>
         <button disabled={locked} aria-pressed={numbered} onClick={() =>
           onChange({ ...draft, settings: { ...settings, sectionNumbering: !numbered } })}>Нумерация разделов</button>
+        <button disabled={locked} aria-pressed={captions} onClick={() =>
+          onChange({ ...draft, settings: { ...settings, captionNumbering: !captions } })}>Нумерация подписей</button>
         <button disabled={locked} onClick={addSection}>+ Раздел</button>
         <select aria-label="Активный раздел" value={selected} onChange={e => jump(e.target.value)}>
           {cover && <option value="">Титульный лист</option>}
@@ -214,7 +217,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             ))}
             {typeof settings.city === 'string' && settings.city && <p className="mt-5 break-words">{settings.city}</p>}
           </fieldset>}
-          <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-numbered={numbered} ref={pages.flow} style={typography}>
+          <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-captions={captions} data-numbered={numbered} ref={pages.flow} style={typography}>
             {sections.map((section, i) => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
                 <label className="section-heading" data-title={section.title || 'Название раздела'}>
