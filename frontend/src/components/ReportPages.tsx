@@ -37,9 +37,26 @@ export function MarginControls({ value, change, disabled }: {
   </fieldset>;
 }
 
-export function usePages(cover: boolean, margins: Margins, zoom: number) {
+export function usePages(cover: boolean, margins: Margins, manualZoom: number | null) {
   const canvas = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLDivElement>(null);
+  const [fitZoom, setFitZoom] = useState(100);
+  const zoom = manualZoom ?? fitZoom;
+  const paginated = CSS.supports('(column-wrap: wrap) and (column-height: 100px)');
+
+  useLayoutEffect(() => {
+    if (manualZoom !== null) return;
+    const viewport = canvas.current!;
+    const observer = new ResizeObserver(([entry]) => {
+      // CSS uses 96 logical pixels per inch, regardless of screen density.
+      const sheetWidth = 210 * 96 / 25.4;
+      const percent = Math.floor(entry.contentRect.width * 100 / sheetWidth);
+      setFitZoom(Math.max(20, Math.min(150, percent)));
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [manualZoom]);
+
   const [count, setCount] = useState(1);
   const [current, setCurrent] = useState(1);
   const total = count + Number(cover);
@@ -53,7 +70,7 @@ export function usePages(cover: boolean, margins: Margins, zoom: number) {
   useLayoutEffect(() => {
     const viewport = canvas.current!;
     const content = flow.current!;
-    if (!CSS.supports('(column-wrap: wrap) and (column-height: 100px)')) return;
+    if (!paginated) return;
     let frame = 0;
     function measure() {
       const first = content.getBoundingClientRect();
@@ -77,7 +94,7 @@ export function usePages(cover: boolean, margins: Margins, zoom: number) {
       document.fonts.removeEventListener('loadingdone', schedule);
       cancelAnimationFrame(frame);
     };
-  }, [cover, margins.top, margins.right, margins.bottom, margins.left, zoom]);
+  }, [paginated, cover, margins.top, margins.right, margins.bottom, margins.left, zoom]);
 
   useLayoutEffect(() => {
     const viewport = canvas.current!;
@@ -104,5 +121,5 @@ export function usePages(cover: boolean, margins: Margins, zoom: number) {
     viewport.scrollTo({ top: viewport.scrollTop + rect.top - viewport.getBoundingClientRect().top
       - Math.max(12, (viewport.clientHeight - rect.height) / 2) });
   }
-  return { canvas, flow, style, total, current, go };
+  return { canvas, flow, style, zoom, paginated, total, current, go };
 }

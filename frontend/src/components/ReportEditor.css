@@ -55,6 +55,7 @@
   margin-left: 35%; text-align: left;
 }
 .page-flow .tiptap { min-height: 1.6em; outline: none; overflow-wrap: anywhere; }
+.page-flow .tiptap > p { text-align: justify; }
 .page-flow .tiptap > p:not([style*="text-align: center"], [style*="text-align: right"], [style*="text-align: left"]) {
   text-indent: var(--report-indent, 0);
 }
@@ -113,7 +114,15 @@
   justify-content: center;
   align-items: end;
   padding-bottom: max(1mm, calc(var(--bottom) / 2 - 3mm));
-  font: 12pt/1.1 "Times New Roman", serif;
+  font-size: 12pt;
+  line-height: 1.1;
+  position: relative;
+}
+.page-strip[data-guides=true] .sheet-face::after {
+  content: '';
+  position: absolute;
+  inset: var(--top) var(--right) var(--bottom) var(--left);
+  outline: 1px dashed #a99dc8;
 }
 .page-strip .report-cover {
   position: absolute;
@@ -141,10 +150,29 @@
   widows: 2;
 }
 .page-flow.with-cover { margin-top: var(--step); }
-.page-flow section + section { margin-top: 2em; }
-.page-flow section > input { display: block; break-after: avoid; }
-.page-flow input:focus { outline: 1px solid #e9d5ff; }
-.page-flow .tiptap h2 { break-after: avoid; }
+.section-heading, .page-flow .tiptap :is(h1, h2, h3) {
+  margin: 12pt 0 6pt;
+  text-align: center;
+  font-weight: bold;
+  break-after: avoid;
+}
+/* The mirror sets the height without measuring the textarea on every keystroke. */
+.section-heading { display: grid; break-inside: avoid; }
+.section-heading::before, .section-heading textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.section-heading::before { content: attr(data-title); visibility: hidden; }
+.section-heading textarea {
+  width: 100%;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  text-align: inherit;
+}
+.section-heading textarea:focus { outline: 1px solid #e9d5ff; }
 .page-flow .tiptap .tableWrapper { overflow: visible; }
 .page-flow .tiptap tr, .page-flow .tiptap figure { break-inside: avoid; }
 .page-end { height: 0; width: 100%; }
@@ -152,6 +180,13 @@
 /* Keep a continuous, editable page in browsers without column wrapping. */
 @supports not ((column-wrap: wrap) and (column-height: 100px)) {
   .page-strip { height: auto; display: flow-root; }
+  .page-strip[data-guides=true] .page-flow::before {
+    content: '';
+    position: absolute;
+    inset: var(--top) var(--right) var(--bottom) var(--left);
+    outline: 1px dashed #a99dc8;
+    pointer-events: none;
+  }
   .page-flow {
     position: relative;
     inset: auto;

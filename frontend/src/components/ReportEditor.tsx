@@ -38,7 +38,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const editor = editors.get(selected);
   const [outline, toggleOutline] = useState(() => window.innerWidth >= 1024);
   const [details, toggleDetails] = useState(false);
-  const [zoom, setZoom] = useState(100);
+  const [manualZoom, setZoom] = useState<number | null>(null);
+  const [guides, setGuides] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const locked = uploading || conflict;
   const { sections, settings, title_page: title } = draft;
@@ -47,7 +48,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const typography = reportStyle(settings);
   const workType = Object.entries(workTypes).find(([key]) => key === settings.workType)?.[1];
   const margins = readMargins(settings.pageMargins);
-  const pages = usePages(cover, margins, zoom);
+  const pages = usePages(cover, margins, manualZoom);
+  const { zoom } = pages;
   const index = sections.findIndex(s => s.id === selected);
   const words = sections.flatMap(section => section.blocks)
     .flatMap(block => [block.text, block.caption, ...(block.rows?.flat() ?? [])])
@@ -66,8 +68,8 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
     select(id);
     requestAnimationFrame(() => {
       const area = document.getElementById('report-' + id);
-      area?.querySelector('input')?.focus({ preventScroll: true });
-      area?.querySelector('input')?.scrollIntoView({ block: 'center', inline: 'center' });
+      area?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')?.focus({ preventScroll: true });
+      area?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')?.scrollIntoView({ block: 'center', inline: 'center' });
     });
   }
 
@@ -189,7 +191,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           </fieldset>
         </nav>}
         <div className="report-canvas" ref={pages.canvas}>
-          <div className="page-strip" style={pages.style}>
+          <div className="page-strip" data-guides={guides} style={{ ...pages.style, fontFamily: typography.fontFamily }}>
           {Array.from({ length: pages.total }, (_, i) => (
             <div className="sheet-step" key={i} style={{ top: 'calc(' + i + ' * var(--step))' }} aria-hidden="true">
               <div className="sheet-face">{cover && !i ? null : i + 1}</div>
@@ -212,10 +214,13 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           <div className={cover ? 'page-flow with-cover' : 'page-flow'} ref={pages.flow} style={typography}>
             {sections.map(section => (
               <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
-                <input disabled={locked} className="mb-3 w-full bg-transparent text-center font-bold"
-                  value={section.title} placeholder="Название раздела" aria-label="Название раздела"
-                  onChange={e => onChange({ ...draft, sections: sections.map(s =>
-                    s.id === section.id ? { ...s, title: e.target.value } : s) })} />
+                <label className="section-heading" data-title={section.title || 'Название раздела'}>
+                  <textarea rows={1} disabled={locked}
+                    onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
+                    value={section.title} placeholder="Название раздела" aria-label="Название раздела"
+                    onChange={e => onChange({ ...draft, sections: sections.map(s =>
+                      s.id === section.id ? { ...s, title: e.target.value.replace(/[\r\n]+/g, ' ') } : s) })} />
+                </label>
                 <RichSection section={section} saved={rich[section.id]} locked={locked} register={register}
                   update={json => updateContent(section.id, json)} />
               </section>
@@ -237,14 +242,18 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         </aside>}
       </div>
       <footer className="report-tools">
-        <button aria-label="Предыдущая страница" disabled={pages.current === 1} onClick={() => pages.go(pages.current - 1)}>↑</button>
-        <span className="tabular-nums">Страница {pages.current} из {pages.total}</span>
-        <button aria-label="Следующая страница" disabled={pages.current === pages.total} onClick={() => pages.go(pages.current + 1)}>↓</button>
+        {pages.paginated ? <>
+          <button aria-label="Предыдущая страница" disabled={pages.current === 1} onClick={() => pages.go(pages.current - 1)}>↑</button>
+          <span className="tabular-nums">Страница {pages.current} из {pages.total}</span>
+          <button aria-label="Следующая страница" disabled={pages.current === pages.total} onClick={() => pages.go(pages.current + 1)}>↓</button>
+        </> : <span title="Проверьте разбивку на страницы в предпросмотре PDF">Непрерывный режим</span>}
         <span>Слов в блоках: {words}</span>
-        <span className="ml-auto">А4</span>
-        <button aria-label="Уменьшить масштаб" disabled={zoom <= 50} onClick={() => setZoom(zoom - 10)}>−</button>
+        <button className="ml-auto" aria-pressed={guides} onClick={() => setGuides(!guides)}
+          title="Показать границы полей A4">Поля A4</button>
+        <button aria-pressed={manualZoom === null} onClick={() => setZoom(null)}>По ширине</button>
+        <button aria-label="Уменьшить масштаб" disabled={zoom <= 20} onClick={() => setZoom(Math.max(20, zoom - 10))}>−</button>
         <button title="Сбросить масштаб" onClick={() => setZoom(100)}>{zoom}%</button>
-        <button aria-label="Увеличить масштаб" disabled={zoom >= 150} onClick={() => setZoom(zoom + 10)}>+</button>
+        <button aria-label="Увеличить масштаб" disabled={zoom >= 150} onClick={() => setZoom(Math.min(150, zoom + 10))}>+</button>
       </footer>
     </div>
   );

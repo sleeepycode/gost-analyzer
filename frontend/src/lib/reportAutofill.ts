@@ -58,6 +58,6 @@ export function reportStyle(settings: DocumentDraft['settings']) {
     fontFamily: font === 'Arial' || font === 'Calibri' ? font : 'Times New Roman',
     fontSize: typeof size === 'number' && [10, 12, 14, 16, 18, 20, 24].includes(size) ? size + 'pt' : '14pt',
     lineHeight: typeof spacing === 'number' && spacing >= 1 && spacing <= 3 ? spacing : 1.5,
-    '--report-indent': typeof indent === 'number' && indent >= 0 && indent <= 5 ? indent + 'cm' : '0',
+    '--report-indent': typeof indent === 'number' && indent >= 0 && indent <= 5 ? indent + 'cm' : '1.25cm',
   };
 }
