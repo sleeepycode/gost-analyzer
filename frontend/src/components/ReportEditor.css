@@ -158,7 +158,6 @@
 }
 /* The mirror sets the height without measuring the textarea on every keystroke. */
 .section-heading { display: grid; break-inside: avoid; }
-.page-flow[data-numbered=true] { counter-reset: chapter; }
 .page-flow[data-numbered=true] section {
   counter-increment: chapter;
   counter-reset: subsection;
@@ -212,3 +211,23 @@
     background: white;
   }
 }
+.page-flow { counter-reset: chapter illustration grid-table; }
+.page-flow .tiptap table::before {
+  display: table-caption;
+  caption-side: top;
+  content: attr(data-caption);
+  overflow-wrap: anywhere;
+}
+.page-flow[data-captions=true] .tiptap table::before {
+  counter-increment: grid-table;
+  content: "Таблица " counter(grid-table);
+}
+.page-flow[data-captions=true] .tiptap table[data-caption]:not([data-caption=""])::before {
+  content: "Таблица " counter(grid-table) " — " attr(data-caption);
+}
+.page-flow[data-captions=true] .tiptap figure::before {
+  counter-increment: illustration;
+  content: "Рисунок " counter(illustration) " — ";
+}
+.tiptap figure { cursor: pointer; }
+.tiptap figure.ProseMirror-selectednode { outline: 2px solid #7953c8; }

@@ -1,16 +1,37 @@
 import { useEffect } from 'react';
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from '@tiptap/react';
-import { Node } from '@tiptap/core';
+import { Extension, Node } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
-import { TableKit } from '@tiptap/extension-table';
+import { TableKit, TableView } from '@tiptap/extension-table';
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyleKit } from '@tiptap/extension-text-style';
 import type { DraftBlock, DraftSection } from '@/api/client';
 
+// Resizable tables use a node view instead of the serialized HTML.
+class CaptionedTable extends TableView {
+  constructor(...args: ConstructorParameters<typeof TableView>) {
+    super(...args);
+    this.table.dataset.caption = this.node.attrs.caption ?? '';
+  }
+}
+
+const tableCaption = Extension.create({
+  name: 'tableCaption',
+  addGlobalAttributes() {
+    return [{ types: ['table'], attributes: {
+      caption: {
+        default: '',
+        parseHTML: element => element.getAttribute('data-caption') ?? '',
+        renderHTML: attrs => ({ 'data-caption': attrs.caption }),
+      },
+    } }];
+  },
+});
+
 const figure = Node.create({
   name: 'figureBlock', group: 'block', atom: true,
   addAttributes: () => ({ imageId: { default: '' }, caption: { default: '' } }),
-  renderHTML: ({ node }) => ['figure', {}, '▧ ' + (node.attrs.caption || 'Изображение')],
+  renderHTML: ({ node }) => ['figure', { 'data-caption': node.attrs.caption }, node.attrs.caption || 'Изображение'],
 });
 const pageBreak = Node.create({
   name: 'pageBreak', group: 'block', atom: true,
@@ -24,7 +45,7 @@ function paragraph(text = ''): JSONContent {
 function fromBlock(block: DraftBlock): JSONContent {
   switch (block.type) {
     case 'table':
-      return { type: 'table', content: block.rows?.map(row => ({
+      return { type: 'table', attrs: { caption: block.caption ?? '' }, content: block.rows?.map(row => ({
         type: 'tableRow', content: row.map(value => ({ type: 'tableCell', content: [paragraph(value)] })),
       })) };
     case 'image': return { type: 'figureBlock', attrs: { imageId: block.image_id, caption: block.caption } };
@@ -43,7 +64,7 @@ function plain(node: JSONContent): string {
 function toBlock(node: JSONContent, id: string): DraftBlock {
   switch (node.type) {
     case 'table':
-      return { id, type: 'table', rows: node.content?.map(row => row.content?.map(plain) ?? []) };
+      return { id, type: 'table', caption: node.attrs?.caption, rows: node.content?.map(row => row.content?.map(plain) ?? []) };
     case 'figureBlock': return { id, type: 'image', image_id: node.attrs?.imageId, caption: node.attrs?.caption };
     case 'pageBreak': return { id, type: 'page_break' };
     default: return { id, type: node.type === 'heading' ? 'heading' : 'paragraph', text: plain(node) };
@@ -66,9 +87,9 @@ export function RichSection({ section, saved, locked, register, update }: Props)
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: false, horizontalRule: false, codeBlock: false }),
-      TextStyleKit, figure, pageBreak,
+      TextStyleKit, tableCaption, figure, pageBreak,
       TextAlign.configure({ types: ['paragraph', 'heading'] }),
-      TableKit.configure({ table: { resizable: true, cellMinWidth: 48, handleWidth: 7 } }),
+      TableKit.configure({ table: { View: CaptionedTable, resizable: true, cellMinWidth: 48, handleWidth: 7 } }),
     ],
     content: saved ?? { type: 'doc', content: section.blocks.length ? section.blocks.map(fromBlock) : [paragraph()] },
     editorProps: { attributes: { role: 'textbox', 'aria-label': 'Текст раздела', 'aria-multiline': 'true' } },
@@ -90,6 +111,7 @@ const alignments = { left: 'Слева', center: 'По центру', right: 'С
 
 export function Formatting({ editor, defaults }: { editor: Editor; defaults: { fontFamily: string; fontSize: string } }) {
   useEditorState({ editor, selector: ctx => ctx.transactionNumber });
+  const object = editor.isActive('table') ? 'table' : editor.isActive('figureBlock') ? 'figureBlock' : null;
   const run = () => editor.chain().focus();
   return <>
     <button title="Отменить" onClick={() => run().undo().run()}>↶</button>
@@ -118,6 +140,13 @@ export function Formatting({ editor, defaults }: { editor: Editor; defaults: { f
     ))}
     <button title="Маркированный список" onClick={() => run().toggleBulletList().run()}>• Список</button>
     <button title="Нумерованный список" onClick={() => run().toggleOrderedList().run()}>1. Список</button>
+    {object && <label className="flex items-center gap-2">
+      {object === 'table' ? 'Подпись таблицы' : 'Подпись рисунка'}
+      <input className="rounded border px-2 py-1" placeholder="Название без номера"
+        value={editor.getAttributes(object).caption ?? ''}
+        onChange={event => editor.commands.updateAttributes(object, { caption: event.target.value })}
+        onKeyDown={event => { if (event.key === 'Enter') editor.commands.focus(); }} />
+    </label>}
     {editor.isActive('table') && <>
       <button onClick={() => run().addRowAfter().run()}>+ Строка</button>
       <button onClick={() => run().addColumnAfter().run()}>+ Столбец</button>
