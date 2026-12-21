@@ -58,7 +58,7 @@ def legacy_node(block: DraftBlock):
     if block.type == 'page_break':
         return Node(type='pageBreak')
     if block.type == 'table':
-        return Node(type='table', content=[
+        return Node(type='table', attrs={'caption': block.caption}, content=[
             Node(type='tableRow', content=[
                 Node(type='tableCell', content=[Node(type='paragraph', content=[Node(type='text', text=text)])])
                 for text in row
@@ -111,6 +111,8 @@ class WordReport:
         self.doc = Document()
         self.images = {item.get('image_id') or item.get('id'): item for item in draft.images}
         self.figures = 0
+        self.tables = 0
+        self.number_captions = draft.settings.get('captionNumbering') is True
         options = ReportOptions.model_validate(draft.settings)
         configure(self.doc, options)
         page = self.doc.sections[0]
@@ -135,6 +137,14 @@ class WordReport:
 
     def table(self, node):
         cells, ncols, widths = table_plan(node.content)
+        self.tables += 1
+        caption = str(node.attrs.get('caption') or '').strip()
+        if self.number_captions:
+            caption = f'Таблица {self.tables}' + (f' — {caption}' if caption else '')
+        if caption:
+            label = self.doc.add_paragraph(caption, style='Caption')
+            label.alignment = Align.LEFT
+            label.paragraph_format.keep_with_next = True
         table = self.doc.add_table(rows=len(node.content), cols=ncols, style='Table Grid')
         table.autofit = False
         available = self.width / 9525  # CSS pixels at 96 dpi
@@ -158,8 +168,6 @@ class WordReport:
                         run.bold = True
         if all(c.type == 'tableHeader' for c in node.content[0].content):
             table.rows[0]._tr.get_or_add_trPr().append(element('tblHeader'))
-        if node.attrs.get('caption'):
-            self.doc.add_paragraph(str(node.attrs['caption']), style='Caption')
 
     def picture(self, node):
         item = self.images.get(node.attrs.get('imageId'), {})
@@ -181,7 +189,11 @@ class WordReport:
         size = min(self.width, Mm(180) * width / height, Mm(120))
         p.add_run().add_picture(stream, width=Emu(int(size)))
         self.figures += 1
-        caption = node.attrs.get('caption') or item.get('caption') or f'Рисунок {self.figures}'
+        caption = str(node.attrs.get('caption') or item.get('caption') or '').strip()
+        if self.number_captions:
+            caption = f'Рисунок {self.figures} — {caption or "Изображение"}'
+        elif not caption:
+            caption = f'Рисунок {self.figures}'
         self.doc.add_paragraph(str(caption), style='Caption').alignment = Align.CENTER
 
     def block(self, node, p=None, compact=False, depth=0):
