@@ -138,6 +138,8 @@ export function Formatting({ editor, defaults }: { editor: Editor; defaults: { f
         </svg>
       </button>
     ))}
+    <button title="Вернуть оформление текста по умолчанию"
+      onClick={() => run().unsetAllMarks().run()}>Сбросить стиль</button>
     <button title="Маркированный список" onClick={() => run().toggleBulletList().run()}>• Список</button>
     <button title="Нумерованный список" onClick={() => run().toggleOrderedList().run()}>1. Список</button>
     {object && <label className="flex items-center gap-2">

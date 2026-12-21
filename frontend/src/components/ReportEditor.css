@@ -163,6 +163,9 @@
   counter-reset: subsection;
 }
 .page-flow[data-numbered=true] .section-heading {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: .5em;
 }
@@ -181,11 +184,13 @@
 .section-heading::before { content: attr(data-title); visibility: hidden; }
 .section-heading textarea {
   width: 100%;
+  max-width: 100%;
   resize: none;
   overflow: hidden;
   background: transparent;
   text-align: inherit;
 }
+.page-flow[data-numbered=true] .section-heading textarea { width: 0; min-width: 100%; }
 .section-heading textarea:focus { outline: 1px solid #e9d5ff; }
 .page-flow .tiptap .tableWrapper { overflow: visible; }
 .page-flow .tiptap tr, .page-flow .tiptap figure { break-inside: avoid; }

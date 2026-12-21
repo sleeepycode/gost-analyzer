@@ -268,6 +268,27 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           {typeof settings.course === 'number' && <p>Курс: {settings.course}</p>}
           <p>Разделов: {draft.sections.length}</p>
           <p>Версия черновика: {draft.version}</p>
+          <fieldset disabled={locked} className="mt-4 space-y-3 border-t pt-3">
+            <legend className="font-medium">Основной текст</legend>
+            <label className="block">Шрифт отчёта
+              <select className="w-full rounded border p-1" value={typography.fontFamily}
+                onChange={e => onChange({ ...draft, settings: { ...settings, fontFamily: e.target.value } })}>
+                {['Times New Roman', 'Arial', 'Calibri'].map(font => <option key={font}>{font}</option>)}
+              </select>
+            </label>
+            {([
+              ['fontSizePt', 'Размер, пт', parseFloat(typography.fontSize), [10, 12, 14, 16, 18, 20, 24]],
+              ['lineSpacing', 'Интервал', typography.lineHeight, [1, 1.15, 1.5, 2, 2.5, 3]],
+              ['firstLineIndentCm', 'Отступ, см', parseFloat(typography['--report-indent']), [0, .5, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5]],
+            ] as const).map(([key, name, value, options]) =>
+              <label key={key} className="flex items-center justify-between">{name}
+                <select className="rounded border p-1" value={value}
+                  onChange={e => onChange({ ...draft, settings: { ...settings, [key]: Number(e.target.value) } })}>
+                  {Array.from(new Set<number>([...options, value])).sort((a, b) => a - b).map(n =>
+                    <option key={n} value={n}>{n.toLocaleString('ru-RU')}</option>)}
+                </select>
+              </label>)}
+          </fieldset>
           <MarginControls value={margins} disabled={locked} change={pageMargins =>
             onChange({ ...draft, settings: { ...settings, pageMargins } })} />
           <p className="mt-5 text-zinc-500">Для изменения ширины столбца потяните за его правую границу.</p>
