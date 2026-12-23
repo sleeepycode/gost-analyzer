@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ml.model_status import model_status, start_model_setup
 from ml.logger import logger, short_value
 
 try:
@@ -70,6 +71,7 @@ class CaptionRequest(BaseModel):
 async def startup_event():
     logger.info("==================================================")
     logger.info("ML FastAPI server startup")
+    start_model_setup()
     logger.info("Available endpoints:")
     logger.info("GET  /health")
     logger.info("POST /analyze")
@@ -166,6 +168,11 @@ async def global_exception_handler(request: Request, exc: Exception):
             "message": str(exc),
         },
     )
+
+
+@app.get("/health/ai")
+def ai_health():
+    return model_status()
 
 
 @app.get("/health")
