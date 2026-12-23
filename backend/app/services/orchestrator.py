@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.services import doc_service_client, ml_client
 
 
@@ -67,14 +69,37 @@ def run_doc_service_pipeline(
         topic,
         uploaded_images=uploaded_images or [],
     )
-    doc_service_client.download_pdf(project_id, output_pdf_path)
     doc_service_client.download_docx(project_id, output_docx_path)
+    try:
+        doc_service_client.download_pdf(project_id, output_pdf_path)
+    except httpx.HTTPError:
+        # Keep a usable Word file even if the PDF converter is unavailable.
+        apply_result['pdf_unavailable'] = True
     return apply_result
+
+
+def run_blank_project_pipeline(
+    draft: dict[str, Any],
+    project_id: str,
+    output_pdf_path: str | Path,
+    output_docx_path: str | Path,
+) -> dict[str, Any]:
+    """
+    1) POST /documents/assemble-from-draft
+    2) GET /documents/download-pdf
+
+    Для blank-проекта DOCX не извлекается повторно: редактор уже хранит
+    структурированный черновик, из которого doc-service собирает результат.
+    """
+    doc_service_client.assemble_from_draft(project_id, draft, output_docx_path)
+    doc_service_client.download_pdf(project_id, output_pdf_path)
+    return {'status': 'completed', 'project_id': project_id}
 
 
 def title_page_from_form(payload: dict | None) -> dict:
     payload = payload or {}
     return {
+        'faculty': payload.get('faculty', ''),
         'department': payload.get('department', ''),
         'lab_title': payload.get('lab_title', ''),
         'lab_number': payload.get('lab_number', ''),

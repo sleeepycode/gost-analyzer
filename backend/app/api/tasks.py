@@ -2,10 +2,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.db import get_db
+from app.core.deps import get_current_user
 from app.core.config import settings
 from app.core.errors import require_docx_upload, raise_api_error
 from app.models.task import DocumentTask, TaskStatus
@@ -51,17 +53,19 @@ def create_task(
     lab_number: str = Form(...),
     student_name: str = Form(...),
     reviewer_name: str = Form(...),
-    discipline: str =  Form(...),
+    discipline: str = Form(...),
+    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
     db: Session = Depends(get_db),
 ):
     require_docx_upload(file.filename)
 
     project: Project | None = None
     if project_id:
+        owner = get_current_user(credentials, db)
         project = _get_project_or_404(db, project_id)
         if not user_id:
             raise HTTPException(status_code=400, detail='Для привязки задачи к проекту требуется user_id.')
-        if project.user_id and project.user_id != user_id:
+        if project.user_id != owner.id or user_id != owner.id:
             raise HTTPException(status_code=403, detail='Проект принадлежит другому пользователю.')
 
     payload = {

@@ -1,26 +1,28 @@
-from fastapi import APIRouter, UploadFile, File, Form, Body, HTTPException, Request
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
-from pathlib import Path
 from uuid import uuid4
-from typing import Any, Dict
+from zipfile import BadZipFile
+from docx.opc.exceptions import PackageNotFoundError
+from lxml.etree import XMLSyntaxError
 import shutil
 import json
-from app.services.document_assembler import assemble_full_document, convert_docx_to_pdf
-from app.services.docx_core import ensure_project_dir
+from app.services.document_assembler import assemble_full_document, convert_docx_to_pdf, valid_pdf
 from app.services.ml_client import analyze_document_with_ml
-from app.services.form_service import save_form_data, get_form_data, get_topic_from_form
+from app.services.form_service import save_form_data, get_form_data
+from app.services.docx_parser import parse_docx
+from app.services.legacy_adapter import to_legacy
+from app.services.docx_core import ensure_project_dir, save_json
+from app.schemas.draft import DraftBuildRequest
+from app.services.draft_assembler import assemble_draft_document
 
-from app.services.docx_core import (
-    extract_docx,
-    ensure_project_dir,
-    save_json,
-)
 
 router = APIRouter(prefix='/documents', tags=['documents'])
 
 
+
+
 @router.post('/extract')
-async def extract(file: UploadFile = File(...), project_id: str | None = Form(None)):
+def extract(file: UploadFile = File(...), project_id: str | None = Form(None)):
     if not file.filename.lower().endswith('.docx'):
         raise HTTPException(status_code=400, detail='Only .docx allowed')
 
@@ -34,29 +36,49 @@ async def extract(file: UploadFile = File(...), project_id: str | None = Form(No
     media_dir = project_dir / 'media'
     media_dir.mkdir(parents=True, exist_ok=True)
 
-    # Извлекаем содержимое DOCX
-    result = extract_docx(str(in_path), str(media_dir), project_id=project_id)
-    
-    # Сохраняем результат
-    save_json(project_dir / 'extract_response.json', result)
-    
-    # Возвращаем project_id и результат
+    # Новый конвейер: parse -> legacy
+    try:
+        parsed = parse_docx(in_path, media_dir, project_id=project_id)
+    except (BadZipFile, PackageNotFoundError, XMLSyntaxError, ValueError, KeyError) as exc:
+        raise HTTPException(422, 'Файл повреждён или не является документом Word.') from exc
+    legacy = to_legacy(parsed)
+
+    # Сохраняем ОБА формата: новый (для внутреннего использования)
+    # и старый (для совместимости).
+    save_json(project_dir / 'parsed.json', parsed.to_dict())
+    save_json(project_dir / 'extract_response.json', legacy)
+
     return JSONResponse(content={
         'project_id': project_id,
-        'paragraphs': result.get('paragraphs', []),
-        'tables': result.get('tables', []),
-        'images': result.get('images', [])
+        'paragraphs': legacy.get('paragraphs', []),
+        'tables': legacy.get('tables', []),
+        'images': legacy.get('images', []),
     })
-
 
 @router.get('/health')
 async def health():
     return {'status': 'ok'}
 
 
+@router.post('/assemble-from-draft')
+def assemble_from_draft(body: DraftBuildRequest):
+    try:
+        result = assemble_draft_document(body.project_id, body.draft)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f'Assembly failed: {exc}') from exc
+
+    return FileResponse(
+        path=result['output_path'],
+        filename=f"{body.project_id}_result.docx",
+        media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )
+
+
 @router.post('/apply_ml_changes')
-async def apply_ml_changes_endpoint(
-    request: Request,
+def apply_ml_changes_endpoint(
+    body: dict,
 ):
     """
     Полный пайплайн: извлечение → ML правки → сборка → ГОСТ → титульный лист
@@ -70,11 +92,6 @@ async def apply_ml_changes_endpoint(
     
     Возвращает готовый DOCX файл
     """
-    
-    try:
-        body = await request.json()
-    except json.JSONDecodeError as e:
-        raise HTTPException(status_code=400, detail=f'Invalid JSON: {str(e)}')
     
     # Извлекаем параметры
     project_id = body.get('project_id')
@@ -102,8 +119,9 @@ async def apply_ml_changes_endpoint(
 
     # Пользовательские картинки, загруженные в Backend №1, добавляем в ML response,
     # чтобы document_assembler вставил их в итоговый DOCX.
-    if uploaded_images:
-        ml_response.setdefault('uploaded_images', uploaded_images)
+    if not isinstance(ml_response, dict):
+        ml_response = {'success': False}
+    ml_response['uploaded_images'] = uploaded_images
     
     # Вызываем основную логику
     result = assemble_full_document(
@@ -120,6 +138,11 @@ async def apply_ml_changes_endpoint(
             detail=result.get('error', 'Assembly failed')
         )
     
+    if body.get('return_analysis'):
+        summary = {k: ml_response[k] for k in ('success', 'found_sections', 'missing_sections', 'meta')
+                   if k in ml_response}
+        return {'status': 'completed', 'project_id': project_id, 'ml_response': summary}
+
     # Возвращаем готовый файл
     return FileResponse(
         path=result['output_path'],
@@ -203,7 +226,7 @@ async def get_project_info(
     }
 
 @router.get('/download-pdf/{project_id}')
-async def download_pdf(project_id: str,):
+def download_pdf(project_id: str,):
     """
     Скачать готовый документ в формате PDF
     
@@ -236,7 +259,7 @@ async def download_pdf(project_id: str,):
     if pdf_path.exists():
         docx_mtime = docx_path.stat().st_mtime
         pdf_mtime = pdf_path.stat().st_mtime
-        if pdf_mtime > docx_mtime:
+        if pdf_mtime > docx_mtime and valid_pdf(pdf_path):
             return FileResponse(
                 path=str(pdf_path),
                 filename=f'{project_id}.pdf',
@@ -258,7 +281,7 @@ async def download_pdf(project_id: str,):
 
 
 @router.post('/extract-and-analyze')
-async def extract_and_analyze(
+def extract_and_analyze(
     file: UploadFile = File(...),
     form_data: str = Form(...)  # JSON строка с данными формы
 ):
@@ -293,7 +316,12 @@ async def extract_and_analyze(
     media_dir.mkdir(parents=True, exist_ok=True)
     
     # Извлекаем структуру
-    result = extract_docx(str(in_path), str(media_dir), project_id=project_id)
+    try:
+        parsed = parse_docx(in_path, media_dir, project_id=project_id)
+    except (BadZipFile, PackageNotFoundError, XMLSyntaxError, ValueError, KeyError) as exc:
+        raise HTTPException(422, 'Файл повреждён или не является документом Word.') from exc
+    save_json(project_dir / 'parsed.json', parsed.to_dict())
+    result = to_legacy(parsed)
     save_json(project_dir / 'extract_response.json', result)
     
     # 2. Сохраняем данные формы
@@ -313,13 +341,12 @@ async def extract_and_analyze(
 
 
 @router.post('/apply-ml-changes-from-storage')
-async def apply_ml_changes_from_storage(
+def apply_ml_changes_from_storage(
     project_id: str = Form(...)
 ):
     """
     Применяет сохранённые ML правки к документу
     """
-    from app.services.form_service import get_form_data
     
     project_dir = ensure_project_dir(project_id)
     

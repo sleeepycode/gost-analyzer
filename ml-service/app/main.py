@@ -3,7 +3,8 @@ import time
 import traceback
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from ml.review import ReviewInput, review
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -37,6 +38,7 @@ class ImageItem(BaseModel):
 
 
 class AnalyzeRequest(BaseModel):
+    analysis_only: bool = False
     project_id: str | None = None
     document_text: str = ""
     image_paths: list[str] = Field(default_factory=list)
@@ -175,6 +177,15 @@ def health():
     }
 
 
+@app.post("/review")
+def review_report(request: ReviewInput):
+    try:
+        return review(request)
+    except Exception as exc:
+        logger.warning("Local review failed: %s", type(exc).__name__)
+        raise HTTPException(503, "Локальная модель не смогла выполнить проверку. Повторите попытку.") from exc
+
+
 @app.post("/analyze")
 def analyze(request: AnalyzeRequest):
     logger.info("Analyze request received")
@@ -203,6 +214,7 @@ def analyze(request: AnalyzeRequest):
             result = analyze_project(
                 document_text=request.document_text,
                 image_paths=image_paths,
+                analysis_only=request.analysis_only,
                 topic=request.topic,
             )
         else:
@@ -252,6 +264,7 @@ def analyze_structure(request: StructureRequest):
         result = analyze_project(
             document_text=request.document_text,
             image_paths=[],
+            analysis_only=True,
             topic=request.topic,
         )
 

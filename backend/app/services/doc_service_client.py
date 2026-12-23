@@ -20,7 +20,7 @@ def ping() -> dict:
     if not base:
         return {'ok': False, 'error': 'doc_service_base_url не задан'}
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(trust_env=False, timeout=10.0) as client:
             response = client.get(f'{base}/documents/health')
         return {'ok': response.is_success, 'status_code': response.status_code}
     except Exception as exc:
@@ -48,7 +48,7 @@ def extract_document(docx_path: Path, project_id: str | None = None) -> dict:
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             )
         }
-        with httpx.Client(timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
+        with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
             response = client.post(url, files=files, data=data or None)
     response.raise_for_status()
     return response.json()
@@ -72,13 +72,14 @@ def apply_ml_changes(
         'project_id': project_id,
         'title_page': title_page,
         'topic': topic,
+        'return_analysis': True,
     }
     if ml_response is not None:
         body['ml_response'] = ml_response
     if uploaded_images:
         body['uploaded_images'] = uploaded_images
 
-    with httpx.Client(timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
+    with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
         response = client.post(url, json=body)
 
     if response.status_code >= 400:
@@ -91,10 +92,28 @@ def apply_ml_changes(
     return {'status': 'completed', 'project_id': project_id}
 
 
+def assemble_from_draft(
+    project_id: str,
+    draft: dict[str, Any],
+    dest_path: str | Path,
+) -> Path:
+    """POST /documents/assemble-from-draft — собрать DOCX из редакторского черновика."""
+    url = f'{_base_url()}/documents/assemble-from-draft'
+    body = {'project_id': project_id, 'draft': draft}
+    with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
+        response = client.post(url, json=body)
+    response.raise_for_status()
+
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(response.content)
+    return dest
+
+
 def get_project_info(project_id: str) -> dict[str, Any]:
     """GET /documents/info/{project_id}"""
     url = f'{_base_url()}/documents/info/{project_id}'
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(trust_env=False, timeout=30.0) as client:
         response = client.get(url)
     response.raise_for_status()
     return response.json()
@@ -105,7 +124,7 @@ def download_docx(project_id: str, dest_path: str | Path) -> Path:
     url = f'{_base_url()}/documents/download/{project_id}'
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
+    with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
         response = client.get(url)
     response.raise_for_status()
     dest.write_bytes(response.content)
@@ -117,8 +136,10 @@ def download_pdf(project_id: str, dest_path: str | Path) -> Path:
     url = f'{_base_url()}/documents/download-pdf/{project_id}'
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
+    with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'doc_service_timeout', 900))) as client:
         response = client.get(url)
     response.raise_for_status()
+    if not response.content.startswith(b'%PDF-') or b'%%EOF' not in response.content[-1024:]:
+        raise httpx.DecodingError('Получен неполный PDF.')
     dest.write_bytes(response.content)
     return dest

@@ -41,6 +41,7 @@ def _analyze_project_payload_raw(payload: dict[str, Any]) -> dict[str, Any]:
         document_text=document_text,
         image_paths=image_paths,
         topic=topic,
+        analysis_only=payload.get("analysis_only", False),
     )
 
     # Preserve project_id for backend traceability.

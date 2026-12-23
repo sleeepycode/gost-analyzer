@@ -21,7 +21,7 @@ export function getApiBase(): string {
   return '';
 }
 
-async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const token = getAccessToken();
   const headers = new Headers(init?.headers);
   if (token && !headers.has('Authorization')) {
@@ -78,6 +78,61 @@ export type ExtractResponse = {
   images: string[];
 };
 
+export type DraftBlockType = 'paragraph' | 'heading' | 'image' | 'table' | 'page_break';
+
+export type DraftBlock = {
+  id: string;
+  type: DraftBlockType;
+  text?: string | null;
+  image_id?: string | null;
+  caption?: string | null;
+  rows?: string[][] | null;
+};
+
+export type DraftSection = {
+  id: string;
+  title: string;
+  blocks: DraftBlock[];
+};
+
+export type DraftTitlePage = {
+  faculty: string;
+  department: string;
+  student_group: string;
+  lab_title: string;
+  lab_number: string;
+  student_name: string;
+  reviewer_name: string;
+  discipline: string;
+};
+
+export type DocumentDraft = {
+  schema_version: number;
+  project_id: string;
+  source_type: 'blank' | 'docx';
+  title_page: DraftTitlePage;
+  sections: DraftSection[];
+  bibliography: string[];
+  images: Array<Record<string, unknown>>;
+  settings: Record<string, unknown>;
+  version: number;
+};
+
+export type BlankProjectResponse = {
+  project_id: string;
+  user_id: string;
+  source_type: 'blank';
+  status: string;
+  title: string;
+};
+
+export type ProjectDraftResponse = {
+  project_id: string;
+  source_type: 'blank' | 'docx';
+  version: number;
+  draft: DocumentDraft;
+};
+
 export type ProjectUploadResponse = {
   project_id: string;
   status: string;
@@ -95,7 +150,8 @@ export type ProjectStatusResponse = {
   project_id: string;
   user_id?: string | null;
   status: string;
-  source_filename: string;
+  source_type: 'blank' | 'docx';
+  source_filename?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -134,7 +190,42 @@ export async function getApiHealth(signal?: AbortSignal): Promise<ApiHealthRespo
   return parseJsonOrThrow(res) as Promise<ApiHealthResponse>;
 }
 
-async function parseJsonOrThrow(res: Response): Promise<unknown> {
+export async function createBlankProject(userId: string, title: string): Promise<BlankProjectResponse> {
+  const res = await apiFetch(`${getApiBase()}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId, title: title.trim() }),
+  });
+  return parseJsonOrThrow(res) as Promise<BlankProjectResponse>;
+}
+
+export async function getProjectDraft(projectId: string, userId: string): Promise<ProjectDraftResponse> {
+  const q = new URLSearchParams({ user_id: userId });
+  const res = await apiFetch(`${getApiBase()}/projects/${projectId}/draft?${q}`);
+  return parseJsonOrThrow(res) as Promise<ProjectDraftResponse>;
+}
+
+export async function updateProjectDraft(
+  projectId: string,
+  userId: string,
+  version: number,
+  draft: DocumentDraft,
+): Promise<ProjectDraftResponse> {
+  const q = new URLSearchParams({ user_id: userId });
+  const res = await apiFetch(`${getApiBase()}/projects/${projectId}/draft?${q}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version, draft }),
+  });
+  if (res.status === 409) {
+    const error = new Error('Версия черновика изменилась.');
+    error.name = 'DraftConflict';
+    throw error;
+  }
+  return parseJsonOrThrow(res) as Promise<ProjectDraftResponse>;
+}
+
+export async function parseJsonOrThrow(res: Response): Promise<unknown> {
   const text = await res.text();
   let body: unknown;
   try {
@@ -179,7 +270,7 @@ export async function uploadProjectFile(
   projectId: string,
   file: File,
   userId: string,
-): Promise<{ file_type: string }> {
+): Promise<{ project_id?: string; status?: string; file_path: string; file_type: string }> {
   const fd = new FormData();
   fd.append('file', file);
   fd.append('user_id', userId);
@@ -187,7 +278,12 @@ export async function uploadProjectFile(
     method: 'POST',
     body: fd,
   });
-  return parseJsonOrThrow(res) as Promise<{ file_type: string }>;
+  return parseJsonOrThrow(res) as Promise<{
+    project_id?: string;
+    status?: string;
+    file_path: string;
+    file_type: string;
+  }>;
 }
 
 export type ProcessPayload = {
@@ -205,9 +301,11 @@ export async function processProject(
   projectId: string,
   userId: string,
   payload: ProcessPayload,
+  reviewSelection?: string,
 ): Promise<ProjectProcessResponse> {
   const fd = new FormData();
   fd.append('user_id', userId);
+  if (reviewSelection) fd.append('review_selection', reviewSelection);
   fd.append('faculty', payload.faculty);
   fd.append('department', payload.department);
   fd.append('student_group', payload.student_group);
@@ -274,6 +372,31 @@ export async function fetchTaskReportJson(
     throw new Error(t || res.statusText);
   }
   return res.json() as Promise<Record<string, unknown>>;
+}
+
+export async function exportReport(
+  draft: DocumentDraft,
+  format: DownloadFormat,
+  includeContents: boolean,
+  signal: AbortSignal,
+) {
+  const res = await apiFetch(`${getApiBase()}/projects/${draft.project_id}/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format, version: draft.version, table_of_contents: includeContents }),
+    signal,
+  });
+  if (!res.ok) await parseJsonOrThrow(res);
+  const expected = format === 'pdf' ? 'application/pdf'
+    : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const blob = await res.blob();
+  if (!blob.size || blob.type.split(';')[0] !== expected) {
+    throw new Error('Вместо документа получен некорректный ответ. Проверьте подключение к серверу.');
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  const filename = encoded ? decodeURIComponent(encoded) : (draft.title_page.lab_title.trim() || 'Отчёт') + '.' + format;
+  return { blob, filename: filename.replace(/[\\/:*?"<>|]/g, '_') };
 }
 
 export async function downloadProjectBlob(

@@ -87,34 +87,59 @@ def read_project_metadata(project_id: str) -> dict:
         return json.load(f)
 
 
-def copy_project_file_to_task_input(task_id: str, source_path: str | Path) -> str:
+def get_project_draft_path(project_id: str) -> Path:
+    return ensure_project_dirs(project_id)["root"] / "document.json"
+
+
+def write_project_draft(project_id: str, draft: dict) -> str:
+    draft_path = get_project_draft_path(project_id)
+    temporary_path = draft_path.with_suffix(".json.tmp")
+    with temporary_path.open("w", encoding="utf-8") as f:
+        json.dump(draft, f, ensure_ascii=False, indent=2)
+    temporary_path.replace(draft_path)
+    return str(draft_path)
+
+
+def read_project_draft(project_id: str) -> dict | None:
+    draft_path = get_project_draft_path(project_id)
+    if not draft_path.exists():
+        return None
+    with draft_path.open("r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def copy_project_file_to_task_input(task_id: str, source_path: str | Path, revised: bytes | None = None) -> str:
     ensure_dirs()
     src = Path(source_path)
     if not src.is_file():
         raise FileNotFoundError("Исходный файл не найден.")
     ext = src.suffix.lower() or ".docx"
     dest = Path(settings.input_dir) / f"{task_id}{ext}"
-    shutil.copy2(src, dest)
+    if revised is None:
+        shutil.copy2(src, dest)
+    else:
+        dest.write_bytes(revised)
     return str(dest)
 
 
 def save_project_output_files(
     project_id: str,
     task_id: str,
-    pdf_source_path: str,
+    pdf_source_path: str | None,
     docx_source_path: str,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     dirs = ensure_project_dirs(project_id)
     out_dir = dirs['output']
-    pdf_src = Path(pdf_source_path)
+    pdf_src = Path(pdf_source_path) if pdf_source_path else None
     docx_src = Path(docx_source_path)
-    if not pdf_src.is_file():
+    if pdf_src and not pdf_src.is_file():
         raise FileNotFoundError('PDF результата задачи не найден.')
     if not docx_src.is_file():
         raise FileNotFoundError('DOCX результата задачи не найден.')
 
     pdf_target = out_dir / f'{task_id}.pdf'
     docx_target = out_dir / f'{task_id}.docx'
-    shutil.copy2(pdf_src, pdf_target)
+    if pdf_src:
+        shutil.copy2(pdf_src, pdf_target)
     shutil.copy2(docx_src, docx_target)
-    return {'pdf': str(pdf_target), 'docx': str(docx_target)}
+    return {'pdf': str(pdf_target) if pdf_src else None, 'docx': str(docx_target)}

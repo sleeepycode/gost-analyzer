@@ -1,0 +1,287 @@
+.report-workspace {
+  contain: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 9rem);
+  min-height: 32rem;
+  margin: -1rem;
+  @apply bg-surface;
+  overflow: hidden;
+  border-radius: 1rem;
+  box-shadow: 0 4px 24px #35245d12;
+}
+.report-tools {
+  @apply flex flex-wrap items-center gap-1 border-b border-line bg-surface px-3 py-1 text-sm text-zinc-600;
+}
+.report-tools select {
+  @apply max-w-44 truncate rounded-lg border border-zinc-200 bg-surface p-2;
+}
+.report-tools button, .report-side button {
+  @apply rounded-lg px-3 py-2 hover:bg-violet-50 hover:text-brand-dark disabled:opacity-40;
+}
+.report-tools button[aria-pressed=true], .report-side button[aria-current=true] {
+  @apply bg-violet-100 font-semibold text-brand-dark;
+}
+.report-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  @apply bg-desk;
+}
+.report-side {
+  @apply w-56 shrink-0 overflow-auto bg-surface p-3 text-sm text-zinc-700;
+}
+.report-side h2 {
+  @apply mb-3 px-2 pt-2 text-xs font-bold uppercase tracking-wider text-zinc-500;
+}
+.report-side button {
+  @apply w-full break-words text-left;
+}
+.report-canvas {
+  contain: inline-size;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+}
+.page-flow section, .report-cover { scroll-margin-top: 24px; }
+.report-cover { margin-bottom: 24px; text-align: center; }
+.report-cover label { display: block; margin-bottom: 1em; }
+.report-cover span { @apply block font-sans text-xs text-zinc-500; }
+.report-cover input { width: 100%; text-align: inherit; border-bottom: 1px solid #eee; }
+.report-cover .cover-lab_number, .report-cover .cover-student_group { margin-top: 6em; }
+.report-cover .cover-lab_title { font-weight: bold; font-size: 1.25em; }
+.report-cover .cover-student_group, .report-cover .cover-student_name, .report-cover .cover-reviewer_name {
+  margin-left: 35%; text-align: left;
+}
+.page-flow .tiptap { min-height: 1.6em; outline: none; overflow-wrap: anywhere; }
+.page-flow .tiptap > p { text-align: justify; }
+.page-flow .tiptap > p:not([style*="text-align: center"], [style*="text-align: right"], [style*="text-align: left"]) {
+  text-indent: var(--report-indent, 0);
+}
+.page-flow .tiptap:focus { box-shadow: -2px 0 #e9d5ff; }
+.page-flow .tiptap > p:only-child:has(> br:only-child)::before {
+  content: 'Начните писать…'; float: left; height: 0; color: #a1a1aa; pointer-events: none;
+}
+.tiptap h1, .tiptap h2, .tiptap h3 { font-weight: bold; }
+.tiptap ul, .tiptap ol { padding-left: 2em; list-style: disc; }
+.tiptap ol { list-style: decimal; }
+.tiptap figure, .tiptap .page-break { @apply my-3 bg-violet-50 p-2 text-center font-sans text-sm text-brand-dark; }
+.tiptap .page-break { border-top: 1px dashed #9333ea; break-after: column; }
+.tiptap .tableWrapper { overflow-x: auto; margin: 12px 0; }
+.tiptap table { table-layout: fixed; border-collapse: collapse; width: 100%; }
+.tiptap td, .tiptap th { position: relative; border: 1px solid #71717a; padding: 6px; vertical-align: top; }
+.tiptap .column-resize-handle { position: absolute; inset: 0 -2px 0 auto; width: 4px; background: #9333ea; pointer-events: none; }
+.tiptap.resize-cursor { cursor: col-resize; }
+.tiptap .selectedCell { background: #f3e8ff; }
+.report-tools { min-width: 0; }
+.report-tools button:disabled, .report-side button:disabled { opacity: .4; }
+@media (max-width: 767px) {
+  .report-tools { flex-wrap: nowrap; overflow-x: auto; }
+  .report-tools > * { flex-shrink: 0; }
+}
+@media (max-width: 1023px) {
+  .report-body { flex-direction: column; }
+  .report-side { width: 100%; max-height: 8rem; }
+  .report-canvas { padding: 10px; }
+}
+@media (max-width: 767px) {
+  .report-workspace { border-radius: 0; height: calc(100dvh - 8rem); min-height: 38rem; }
+  .report-tools button { padding: 6px; }
+}
+.page-strip {
+  --gap: 24px;
+  --step: calc(297mm + var(--gap));
+  position: relative;
+  width: 210mm;
+  height: calc(var(--pages) * var(--step) - var(--gap));
+  margin: 0 auto;
+  font: 14pt/1.5 "Times New Roman", serif;
+}
+.sheet-step {
+  width: 100%;
+  padding-bottom: var(--gap);
+  height: var(--step);
+  position: absolute;
+  top: 0;
+  pointer-events: none;
+}
+.sheet-face {
+  background: white;
+  height: 100%;
+  box-shadow: 0 2px 12px #24243718;
+  display: flex;
+  justify-content: center;
+  align-items: end;
+  padding-bottom: max(1mm, calc(var(--bottom) / 2 - 3mm));
+  font-size: 12pt;
+  line-height: 1.1;
+  position: relative;
+}
+.page-strip[data-guides=true] .sheet-face::after {
+  content: '';
+  position: absolute;
+  inset: var(--top) var(--right) var(--bottom) var(--left);
+  outline: 1px dashed #a99dc8;
+}
+.page-strip .report-cover {
+  position: absolute;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 297mm;
+  min-width: 0;
+  padding: var(--top) var(--right) var(--bottom) var(--left);
+  overflow: auto;
+}
+.page-strip .report-cover .cover-lab_number,
+.page-strip .report-cover .cover-student_group { margin-top: 3em; }
+.page-flow {
+  position: absolute;
+  top: var(--top);
+  left: var(--left);
+  width: calc(210mm - var(--left) - var(--right));
+  column-height: calc(297mm - var(--top) - var(--bottom));
+  column-wrap: wrap;
+  column-count: 1;
+  column-fill: auto;
+  row-gap: calc(var(--bottom) + var(--gap) + var(--top));
+  orphans: 2;
+  widows: 2;
+}
+.page-flow.with-cover { margin-top: var(--step); }
+.section-heading, .page-flow .tiptap :is(h1, h2, h3) {
+  margin: 12pt 0 6pt;
+  text-align: center;
+  font-weight: bold;
+  break-after: avoid;
+}
+/* The mirror sets the height without measuring the textarea on every keystroke. */
+.section-heading { display: grid; break-inside: avoid; }
+.page-flow > section + section, .page-flow .report-sources { break-before: column; }
+.page-flow section[data-structural=true] .section-heading,
+.page-flow section[data-structural=true] .section-heading textarea { text-transform: uppercase; }
+.page-flow section[data-structural=false] .section-heading, .page-flow .tiptap :is(h1, h2, h3) {
+  text-align: left;
+  padding-left: var(--report-indent, 1.25cm);
+}
+.page-flow[data-numbered=true] section[data-structural=false] {
+  counter-increment: chapter;
+  counter-reset: subsection;
+}
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: .5em;
+}
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading textarea,
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading::before { grid-column: 2; }
+.page-flow[data-numbered=true] section[data-structural=false] .tiptap > :is(h1, h2, h3, h4, h5, h6)::before {
+  counter-increment: subsection;
+  content: counter(chapter) "." counter(subsection) " ";
+}
+.section-heading::before, .section-heading textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.section-heading::before { content: attr(data-title); visibility: hidden; }
+.section-heading textarea {
+  width: 100%;
+  max-width: 100%;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  text-align: inherit;
+}
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading textarea { width: 0; min-width: 100%; }
+.section-heading textarea:focus { outline: 1px solid #e9d5ff; }
+.page-flow .tiptap .tableWrapper { overflow: visible; }
+.page-flow .tiptap tr, .page-flow .tiptap figure { break-inside: avoid; }
+.page-end { height: 0; width: 100%; }
+.report-canvas { overflow-anchor: none; }
+/* Keep a continuous, editable page in browsers without column wrapping. */
+@supports not ((column-wrap: wrap) and (column-height: 100px)) {
+  .page-strip { height: auto; display: flow-root; }
+  .page-strip[data-guides=true] .page-flow::before {
+    content: '';
+    position: absolute;
+    inset: var(--top) var(--right) var(--bottom) var(--left);
+    outline: 1px dashed #a99dc8;
+    pointer-events: none;
+  }
+  .page-flow {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    min-height: 297mm;
+    padding: var(--top) var(--right) var(--bottom) var(--left);
+    columns: auto;
+    background: white;
+  }
+}
+.page-flow { counter-reset: chapter illustration grid-table; }
+.page-flow .tiptap table::before {
+  display: table-caption;
+  caption-side: top;
+  content: attr(data-caption);
+  overflow-wrap: anywhere;
+}
+.page-flow[data-captions=true] .tiptap table::before {
+  counter-increment: grid-table;
+  content: "Таблица " counter(grid-table);
+}
+.page-flow[data-captions=true] .tiptap table[data-caption]:not([data-caption=""])::before {
+  content: "Таблица " counter(grid-table) " — " attr(data-caption);
+}
+.page-flow[data-captions=true] .tiptap figure figcaption::before {
+  counter-increment: illustration;
+  content: "Рисунок " counter(illustration) " — ";
+}
+.page-flow .tiptap figure {
+  cursor: pointer;
+  background: white;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 12pt;
+}
+.tiptap figure img { display: block; margin: auto; max-width: 100%; max-height: 180mm; object-fit: contain; }
+.tiptap figure figcaption { margin-top: 4pt; }
+.tiptap figure.ProseMirror-selectednode { outline: 2px solid #7953c8; }
+.report-side .outline-heading {
+  margin-left: .9rem;
+  width: calc(100% - .9rem);
+  @apply border-l border-violet-200;
+  border-radius: 0 .4rem .4rem 0;
+  font-size: .8rem;
+  @apply text-zinc-600;
+}
+.outline-entry ~ .outline-empty { display: none; }
+.report-equation { display: inline-block; cursor: pointer; max-width: 100%; vertical-align: middle; overflow: auto; }
+.report-equation.ProseMirror-selectednode { outline: 2px solid #7953c8; background: #f5f3ff; }
+
+.report-workspace { @apply border border-line; }
+.editor-header {
+  @apply flex flex-wrap items-center gap-2 border-b border-line px-4 py-3;
+  background: linear-gradient(110deg, rgb(var(--tint)), rgb(var(--surface)) 75%);
+}
+.editor-header .editor-mark { @apply bg-brand text-white; }
+.editor-save-status { @apply mr-2; }
+.report-side { @apply border-line; }
+nav.report-side { @apply border-r; }
+aside.report-side { @apply border-l; }
+.report-side :is(input:not([type=checkbox]), select, textarea) { @apply rounded-lg border-line bg-canvas; }
+.report-side fieldset, .report-side button { @apply border-line; }
+.report-tools button, .report-side button { @apply transition-colors; }
+.report-tools select { @apply border-line bg-canvas; }
+.report-canvas { background-image: radial-gradient(rgb(var(--line)) 1px, transparent 1px); background-size: 18px 18px; }
+@media (max-width: 680px) {
+  .editor-header { @apply px-3 py-2; }
+  .editor-header input { flex-basis: calc(100% - 3rem); }
+  .editor-save-status { flex: 1; margin: 0; }
+  .editor-header button { padding-inline: .75rem; }
+}

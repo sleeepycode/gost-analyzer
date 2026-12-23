@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -25,7 +26,7 @@ class Settings(BaseSettings):
 образовательное учреждение высшего образования
 «Московский технический университет связи и информатики»"""
     city: str = 'Москва'
-    year: int = 2026
+    year: int = date.today().year
 
     # Жестко зафиксированные параметры оформления
     font_name: str = 'Times New Roman'

@@ -9,6 +9,12 @@ export function LoginPage() {
   const [params] = useSearchParams();
   const isRegister = params.get('mode') === 'register';
 
+  const start = params.get('start');
+  const next = start === 'blank' ? '/project/new/blank' : start === 'upload' ? '/project/new' : start === 'history' ? '/history' : '/';
+  const switchMode = new URLSearchParams(params);
+  if (isRegister) switchMode.delete('mode');
+  else switchMode.set('mode', 'register');
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -35,7 +41,7 @@ export function LoginPage() {
       } else {
         await login(trimmed, password);
       }
-      navigate('/');
+      navigate(next, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось войти');
     } finally {
@@ -45,20 +51,20 @@ export function LoginPage() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-8">
-      <div className="card-panel p-8">
+      <div className="card-panel auth-panel p-6 sm:mt-8 sm:p-8">
         <div className="flex flex-col items-center gap-3">
           <BrandLogo size="lg" />
-          <h1 className="text-center text-2xl font-bold">Оформлятор</h1>
+          <h1 className="text-center text-2xl font-bold">{title}</h1>
         </div>
         <p className="mt-1 text-center text-sm text-zinc-500">
-          {isRegister ? 'Создайте аккаунт на сервере' : 'Войдите в свой аккаунт'}
+          {isRegister ? 'Создайте аккаунт для работы с отчётами' : 'Войдите в свой аккаунт'}
         </p>
 
-        <form onSubmit={(e) => void onSubmit(e)} className="mt-8 space-y-4">
+        <form onSubmit={(e) => void onSubmit(e)} className="mt-7 space-y-5">
           <div>
-            <label className="mb-1 block text-sm font-medium text-zinc-700">Email</label>
+            <label htmlFor="email" className="mb-1 block text-sm font-medium text-zinc-700">Email</label>
             <input
-              type="email"
+              id="email" type="email"
               autoComplete="email"
               placeholder="you@example.com"
               className="input-field"
@@ -68,9 +74,9 @@ export function LoginPage() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-zinc-700">Пароль</label>
+            <label htmlFor="password" className="mb-1 block text-sm font-medium text-zinc-700">Пароль</label>
             <input
-              type="password"
+              id="password" type="password"
               autoComplete={isRegister ? 'new-password' : 'current-password'}
               className="input-field"
               value={password}
@@ -78,7 +84,7 @@ export function LoginPage() {
               disabled={submitting}
             />
           </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <button type="submit" className="btn-primary w-full py-3" disabled={submitting}>
             {submitting ? 'Подождите…' : title}
           </button>
@@ -88,14 +94,14 @@ export function LoginPage() {
           {isRegister ? (
             <>
               Уже есть аккаунт?{' '}
-              <Link className="font-medium text-brand" to="/login">
+              <Link className="font-medium text-brand" to={{ pathname: '/login', search: switchMode.toString() }}>
                 Войти
               </Link>
             </>
           ) : (
             <>
               Нет аккаунта?{' '}
-              <Link className="font-medium text-brand" to="/login?mode=register">
+              <Link className="font-medium text-brand" to={{ pathname: '/login', search: switchMode.toString() }}>
                 Зарегистрироваться
               </Link>
             </>

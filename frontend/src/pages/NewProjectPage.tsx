@@ -1,5 +1,7 @@
+import { ContentReview, type Approval } from '@/components/ContentReview';
+import { SectionHeader } from '@/components/SectionHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   applySuggestions,
   downloadProjectBlob,
@@ -8,21 +10,19 @@ import {
   type ImageSuggestion,
   type ProcessPayload,
   getSuggestions,
+  getProject,
   processProject,
   uploadProject,
   uploadProjectFile,
-  fetchTaskReportJson,
 } from '@/api/client';
 import { DocxPreview } from '@/components/DocxPreview';
 import { TITLE_UNIVERSITY_LINES } from '@/constants/titlePage';
-import { notifyProjectHistoryChanged } from '@/components/ProjectHistoryNav';
 import { useAuth } from '@/context/AuthContext';
-import { upsertProjectHistory } from '@/lib/projectHistoryStorage';
 import { clearWizardSession, loadWizardSession, saveWizardSession } from '@/lib/wizardSessionStorage';
 
 const STEPS = [
   { n: 1, title: 'Загрузка', desc: 'Исходный DOCX' },
-  { n: 2, title: 'Текст и структура', desc: 'Титульные данные и абзацы' },
+  { n: 2, title: 'Структура', desc: 'Титульные данные и абзацы' },
   { n: 3, title: 'Изображения', desc: 'Подсказки по вставке' },
   { n: 4, title: 'Оформление', desc: 'ГОСТ на сервере' },
   { n: 5, title: 'Проверка', desc: 'Отчёт и предпросмотр' },
@@ -39,6 +39,13 @@ function isReportSuccessful(report: Record<string, unknown>): boolean {
 
 function ReportSummary({ report }: { report: Record<string, unknown> }) {
   const ok = isReportSuccessful(report);
+  const warnings = Array.isArray(report.warnings) ? report.warnings.filter(item => typeof item === 'string') : [];
+  const analysis = report.ml_response as { success?: boolean; meta?: { ai_used?: boolean }; missing_sections?: string[] } | undefined;
+  const labels: Record<string, string> = {
+    introduction: 'введение', theory: 'теоретическая часть', practice: 'практическая часть',
+    conclusion: 'заключение', references: 'список литературы',
+  };
+  const missing = analysis?.missing_sections?.map(key => labels[key]).filter(Boolean);
 
   return (
     <div
@@ -47,6 +54,15 @@ function ReportSummary({ report }: { report: Record<string, unknown> }) {
       <p className="text-sm font-medium text-zinc-800">
         {ok ? 'Документ успешно обработан. Можно переходить к скачиванию.' : 'Обработка завершилась с замечаниями.'}
       </p>
+      {warnings.map((warning, index) => <p key={index} className="mt-2 text-sm text-amber-800">{warning}</p>)}
+      {ok && analysis && (
+        <div className="mt-2 space-y-1 text-sm text-zinc-700">
+          <p>{!analysis.success ? 'Проверка структуры недоступна. Документ оформлен без анализа.'
+            : analysis.meta?.ai_used ? 'Структуру проверила локальная модель Ollama.'
+            : 'Модель недоступна или её ответ некорректен. Структура проверена по ключевым словам.'}</p>
+          {analysis.success && !!missing?.length && <p>Проверьте, нужны ли разделы, которые не удалось распознать: {missing.join(', ')}.</p>}
+        </div>
+      )}
       {!ok && typeof report.message === 'string' && report.message.trim() && (
         <p className="mt-2 text-sm text-zinc-600">{report.message}</p>
       )}
@@ -67,6 +83,34 @@ function isProcessPayloadComplete(p: ProcessPayload): boolean {
 }
 
 export function NewProjectPage() {
+  const { projectId } = useParams();
+  const { user, authLoading } = useAuth();
+  const [file, setFile] = useState<{ id: string; name: string }>();
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!user || !projectId || authLoading) return;
+    let active = true;
+    setError('');
+    getProject(projectId).then(project => {
+      if (!active) return;
+      if (project.source_type !== 'docx' || ['processing', 'analyzing'].includes(project.status)) {
+        setError('Сейчас этот проект нельзя открыть в мастере.');
+      } else setFile({ id: projectId, name: project.source_filename || 'Документ.docx' });
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [projectId, user, authLoading]);
+
+  if (authLoading) return <p role="status">Проверяем вход…</p>;
+  if (user && projectId) {
+    if (error) return <p role="alert">{error} <Link className="text-brand" to="/history">К проектам</Link></p>;
+    if (file?.id !== projectId) return <p role="status">Открываем проект…</p>;
+    return <ProjectWizard key={projectId} resume={file} />;
+  }
+  return <ProjectWizard key="new" />;
+}
+
+function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const hydratedRef = useRef(false);
@@ -77,6 +121,11 @@ export function NewProjectPage() {
     (n: number) => {
       if (n < 1 || n > STEPS.length) return;
       if (n > maxReachedStep) return;
+      if (n <= 4 && maxReachedStep >= 5) {
+        setMaxReachedStep(4);
+        setReport(null);
+        setDownloadBlob(null);
+      }
       if (n !== 4) setErr('');
       setStep(n);
     },
@@ -94,11 +143,11 @@ export function NewProjectPage() {
   const [extracted, setExtracted] = useState<ExtractResponse | null>(null);
   const [suggestions, setSuggestions] = useState<ImageSuggestion[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [approval, setApproval] = useState<Approval>();
   const [report, setReport] = useState<Record<string, unknown> | null>(null);
   const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
   const [downloadBlob, setDownloadBlob] = useState<Blob | null>(null);
   const [downloadName, setDownloadName] = useState('');
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState<'docx' | 'pdf' | null>(null);
   const [processingStarted, setProcessingStarted] = useState(false);
@@ -117,8 +166,12 @@ export function NewProjectPage() {
 
   useEffect(() => {
     if (!user || hydratedRef.current) return;
-    const saved = loadWizardSession(user.userId);
-    if (saved) {
+    const saved = loadWizardSession(user.userId, resume?.id);
+    if (resume && saved?.projectId !== resume.id) {
+      setProjectId(resume.id);
+      setSourceFilename(resume.name);
+      advanceToStep(2);
+    } else if (saved) {
       setProjectId(saved.projectId);
       setSourceFilename(saved.sourceFilename);
       setStep(saved.step);
@@ -127,14 +180,15 @@ export function NewProjectPage() {
       setExtracted(saved.extracted);
       setSelectedIds(new Set(saved.selectedIds));
       setReport(saved.report);
-      setProcessingStarted(saved.step >= 5 ? saved.processingStarted : false);
+      setApproval(saved.approval);
+      setProcessingStarted(false);
     }
     hydratedRef.current = true;
-  }, [user]);
+  }, [user, resume, advanceToStep]);
 
   useEffect(() => {
     if (!user || !projectId || !hydratedRef.current) return;
-    saveWizardSession({
+    const stored = saveWizardSession({
       userId: user.userId,
       projectId,
       sourceFilename,
@@ -144,8 +198,9 @@ export function NewProjectPage() {
       extracted,
       selectedIds: [...selectedIds],
       report,
-      processingStarted,
+      processingStarted, approval,
     });
+    if (!stored) setErr('Браузер не сохранил данные мастера. Не закрывайте страницу до завершения работы.');
   }, [
     user,
     projectId,
@@ -156,18 +211,8 @@ export function NewProjectPage() {
     extracted,
     selectedIds,
     report,
-    processingStarted,
+    processingStarted, approval,
   ]);
-
-  useEffect(() => {
-    if (!downloadBlob) {
-      setDownloadUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(downloadBlob);
-    setDownloadUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [downloadBlob]);
 
   useEffect(() => {
     if (step !== 5 || !report || !user?.userId || !projectId) {
@@ -287,7 +332,13 @@ export function NewProjectPage() {
     setProcessingStarted(true);
     setBusy(true);
     try {
-      const res = await processProject(projectId, user.userId, payload);
+      const { applied_ids } = await applySuggestions(projectId, user.userId, [...selectedIds]);
+      if (applied_ids.length !== selectedIds.size) throw new Error('Проверьте выбранные изображения на шаге 3.');
+      const selection = approval && JSON.stringify({
+        revision: approval.revision,
+        changes: approval.changes.map(({ target, original, text }) => ({ target, original, text })),
+      });
+      const res = await processProject(projectId, user.userId, payload, selection);
       const rep = res.report as { status?: string };
       if (rep?.status === 'failed') {
         setErr('Не удалось обработать документ. Проверьте файл и заполненные поля.');
@@ -295,19 +346,9 @@ export function NewProjectPage() {
         setBusy(false);
         return;
       }
-      if (selectedIds.size > 0) {
-        try {
-          await applySuggestions(projectId, user.userId, [...selectedIds]);
-        } catch {
-          /* optional */
-        }
-      }
-      try {
-        const r = await fetchTaskReportJson(res.task_id, user.userId);
-        setReport(r);
-      } catch {
-        setReport({ info: 'Краткий отчёт недоступен, но обработка завершена. Скачайте файл на следующем шаге.' });
-      }
+      setReport(res.report);
+      setDownloadBlob(null);
+      setProcessingStarted(false);
       setErr('');
       advanceToStep(5);
     } catch (e) {
@@ -316,24 +357,6 @@ export function NewProjectPage() {
     } finally {
       setBusy(false);
     }
-  }
-
-  function recordProjectInHistory() {
-    if (!user || !projectId) return;
-    upsertProjectHistory({
-      projectId,
-      userId: user.userId,
-      title: payload.lab_title.trim() || sourceFilename || 'Лабораторная работа',
-      filename: sourceFilename || 'document.docx',
-      status: 'completed',
-    });
-    notifyProjectHistoryChanged();
-  }
-
-  function finishAfterDownload() {
-    recordProjectInHistory();
-    if (user) clearWizardSession(user.userId);
-    navigate('/');
   }
 
   function triggerBlobDownload(blob: Blob, filename: string) {
@@ -345,38 +368,22 @@ export function NewProjectPage() {
     URL.revokeObjectURL(url);
   }
 
-  async function handleDownloadDocx() {
+  async function handleDownload(format: 'docx' | 'pdf') {
     if (!user || !projectId) return;
-    if (downloadUrl && downloadBlob) {
-      triggerBlobDownload(downloadBlob, downloadName || 'document.docx');
-      finishAfterDownload();
-      return;
-    }
-    setDownloadBusy('docx');
+    setDownloadBusy(format);
     setErr('');
     try {
-      const { blob, filename } = await downloadProjectBlob(projectId, user.userId, 'docx');
-      setDownloadBlob(blob);
-      setDownloadName(filename);
+      const { blob, filename } = format === 'docx' && downloadBlob
+        ? { blob: downloadBlob, filename: downloadName }
+        : await downloadProjectBlob(projectId, user.userId, format);
+      if (format === 'docx') {
+        setDownloadBlob(blob);
+        setDownloadName(filename);
+      }
       triggerBlobDownload(blob, filename);
-      finishAfterDownload();
+      clearWizardSession(user.userId, projectId);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'DOCX ещё не готов');
-    } finally {
-      setDownloadBusy(null);
-    }
-  }
-
-  async function handleDownloadPdf() {
-    if (!user || !projectId) return;
-    setDownloadBusy('pdf');
-    setErr('');
-    try {
-      const { blob, filename } = await downloadProjectBlob(projectId, user.userId, 'pdf');
-      triggerBlobDownload(blob, filename);
-      finishAfterDownload();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'PDF ещё не готов');
+      setErr(e instanceof Error ? e.message : 'Документ ещё не готов');
     } finally {
       setDownloadBusy(null);
     }
@@ -385,6 +392,7 @@ export function NewProjectPage() {
   const fileLabel = docFile?.name ?? sourceFilename;
   const docLocked = Boolean(projectId);
   const processButtonLocked = busy || processingStarted;
+  const pdfUnavailable = (report?.outputs as { pdf?: string | null } | undefined)?.pdf === null;
 
   if (!user) {
     return (
@@ -398,8 +406,11 @@ export function NewProjectPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="flex flex-wrap gap-2">
+    <div className="section-page max-w-5xl">
+      <SectionHeader section="upload" title={step === 6 ? 'Отчёт готов' : 'Оформление DOCX'}>
+        {step === 6 ? 'Скачайте работу в Word или PDF.' : 'Загрузите работу, проверьте структуру и добавьте изображения перед оформлением.'}
+      </SectionHeader>
+      <nav className="wizard-steps" aria-label="Этапы оформления">
         {STEPS.map((s) => {
           const reachable = s.n <= maxReachedStep;
           return (
@@ -407,24 +418,21 @@ export function NewProjectPage() {
               key={s.n}
               type="button"
               title={s.desc}
-              disabled={!reachable}
+              disabled={!reachable || busy}
               onClick={() => goToStep(s.n)}
-              className={`flex min-w-[100px] flex-1 flex-col rounded-xl border px-3 py-2 text-left text-xs transition-all md:text-sm ${
-                step === s.n
-                  ? 'border-brand bg-violet-50/90 text-brand-dark shadow-sm shadow-brand/10'
-                  : reachable
-                    ? 'cursor-pointer border-violet-200/80 bg-white/80 text-zinc-600 hover:border-brand/40 hover:shadow-sm'
-                    : 'cursor-not-allowed border-violet-100/60 bg-white/40 text-zinc-400'
-              }`}
+              className="wizard-step"
+              aria-current={step === s.n ? 'step' : undefined}
+              data-done={s.n < step}
+              aria-label={s.n + '. ' + s.title}
             >
-              <span className="font-bold">{s.n}</span>
+              <span className="step-number">{s.n < step ? '✓' : s.n}</span>
               <span className="font-medium">{s.title}</span>
             </button>
           );
         })}
-      </div>
+      </nav>
 
-      <div className="card-panel p-6 md:p-8">
+      <div className="card-panel section-panel wizard-panel">
         {err && step !== 5 && (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 whitespace-pre-wrap">
             {err}
@@ -432,10 +440,7 @@ export function NewProjectPage() {
         )}
 
         {step === 1 && (
-          <div className="space-y-6">
-            <p className="text-sm text-zinc-600">
-              Лабораторная работа в формате DOCX: цель, оборудование, ход работы, выводы.
-            </p>
+          <div className="space-y-6 panel-enter">
             <div>
               <h2 className="text-lg font-semibold">{docLocked ? 'Исходный DOCX' : 'Загрузите DOCX'}</h2>
               {docLocked ? (
@@ -476,7 +481,7 @@ export function NewProjectPage() {
                   <input
                     type="file"
                     accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    className="hidden"
+                    className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       setDocFile(f ?? null);
@@ -492,7 +497,7 @@ export function NewProjectPage() {
                 <button
                   type="button"
                   onClick={() => goToStep(2)}
-                  className="rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white shadow"
+                  className="btn-primary"
                 >
                   Продолжить →
                 </button>
@@ -501,7 +506,7 @@ export function NewProjectPage() {
                   type="button"
                   disabled={!docFile || busy}
                   onClick={() => void onUploadStep()}
-                  className="rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white shadow disabled:opacity-50"
+                  className="btn-primary"
                 >
                   Далее →
                 </button>
@@ -511,7 +516,7 @@ export function NewProjectPage() {
         )}
 
         {step === 2 && (
-          <div className="space-y-6">
+          <div className="space-y-6 panel-enter">
             <div className="rounded-xl bg-violet-50 px-4 py-2 text-sm text-zinc-800">
               Лабораторная работа · Файл: {fileLabel ?? '—'}
             </div>
@@ -526,7 +531,7 @@ export function NewProjectPage() {
                 <Field label="Кафедра *" v={payload.department} on={(v) => setPayload({ ...payload, department: v })} />
                 <Field label="Студент *" v={payload.student_name} on={(v) => setPayload({ ...payload, student_name: v })} />
                 <Field label="Группа *" v={payload.student_group} on={(v) => setPayload({ ...payload, student_group: v })} />
-                <Field label="Тема работы *" v={payload.lab_title} on={(v) => setPayload({ ...payload, lab_title: v })} />
+                <Field label="Тема работы *" v={payload.lab_title} on={(v) => { setApproval(undefined); setPayload({ ...payload, lab_title: v }); }} />
                 <Field label="Преподаватель *" v={payload.reviewer_name} on={(v) => setPayload({ ...payload, reviewer_name: v })} />
                 <div className="sm:col-span-2">
                   <Field label="Дисциплина *" v={payload.discipline} on={(v) => setPayload({ ...payload, discipline: v })} />
@@ -536,6 +541,9 @@ export function NewProjectPage() {
             </div>
             <div>
               <h2 className="text-lg font-semibold">Текст документа</h2>
+              {projectId && !docFile && !extracted && (
+                <p className="mt-2 text-sm text-zinc-600">Файл сохранён на сервере. Предпросмотр исходного текста недоступен. Проверьте реквизиты перед продолжением.</p>
+              )}
               {busy && !extracted && <p className="mt-2 text-sm text-zinc-500">Загрузка структуры…</p>}
               {extracted && (
                 <div className="mt-3 max-h-72 space-y-2 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm">
@@ -549,12 +557,12 @@ export function NewProjectPage() {
               )}
             </div>
             <div className="flex justify-between">
-              <button type="button" className="text-sm font-medium text-zinc-600 hover:text-zinc-900" onClick={() => goToStep(1)}>
+              <button type="button" className="btn-secondary" onClick={() => goToStep(1)}>
                 ← Назад
               </button>
               <button
                 type="button"
-                disabled={!extracted || busy}
+                disabled={(!extracted && (!projectId || !!docFile)) || busy}
                 onClick={() => {
                   if (!isProcessPayloadComplete(payload)) {
                     setErr('Заполните все обязательные поля.');
@@ -563,7 +571,7 @@ export function NewProjectPage() {
                   setErr('');
                   advanceToStep(3);
                 }}
-                className="rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                className="btn-primary disabled:opacity-50"
               >
                 Далее →
               </button>
@@ -572,14 +580,14 @@ export function NewProjectPage() {
         )}
 
         {step === 3 && (
-          <div className="space-y-6">
+          <div className="space-y-6 panel-enter">
             <h2 className="text-lg font-semibold">Изображения к работе</h2>
             <p className="text-sm text-zinc-600">
-              Добавьте иллюстрации к работе. Отметьте подсказки, которые хотите учесть при оформлении.
+              Отметьте изображения, которые нужно добавить в конец работы. Рисунки из исходного DOCX сохранятся на своих местах.
             </p>
             <label className="dropzone py-8">
               <span className="text-sm font-medium text-brand">+ Добавить изображения</span>
-              <input type="file" accept=".png,.jpg,.jpeg" multiple className="hidden" onChange={(e) => void onAddImages(e.target.files)} />
+              <input type="file" accept=".png,.jpg,.jpeg" multiple className="sr-only" onChange={(e) => void onAddImages(e.target.files)} />
             </label>
             <div className="space-y-3">
               {suggestions.length === 0 && <p className="text-sm text-zinc-500">Пока нет загруженных изображений.</p>}
@@ -592,6 +600,7 @@ export function NewProjectPage() {
                 >
                   <input
                     type="checkbox"
+                    aria-label={s.image_name}
                     checked={selectedIds.has(s.id)}
                     onChange={() => toggleSuggestion(s.id)}
                     className="mt-1 h-4 w-4 rounded border-zinc-300 text-brand"
@@ -607,13 +616,13 @@ export function NewProjectPage() {
               ))}
             </div>
             <div className="flex justify-between">
-              <button type="button" className="text-sm font-medium text-zinc-600" onClick={() => goToStep(2)}>
+              <button type="button" className="btn-secondary" onClick={() => goToStep(2)}>
                 ← Назад
               </button>
               <button
                 type="button"
                 onClick={() => advanceToStep(4)}
-                className="rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white"
+                className="btn-primary"
               >
                 Далее →
               </button>
@@ -622,24 +631,32 @@ export function NewProjectPage() {
         )}
 
         {step === 4 && (
-          <div className="space-y-6">
-            <h2 className="text-lg font-semibold">Оформление по ГОСТ</h2>
+          <div className="space-y-6 panel-enter">
+            <h2 className="text-lg font-semibold">Оформление по ГОСТ 7.32-2017</h2>
+            <p className="mt-1 text-sm text-zinc-600">Используется учебный титульный лист. Для отчёта о НИР сверьте реквизиты и состав разделов с требованиями организации.</p>
             <p className="text-sm text-zinc-600">
               Будут применены стандартные параметры оформления: Times New Roman, 14 pt, полуторный интервал, отступ абзаца
               1,25 см.
             </p>
-            <p className="text-sm text-zinc-600">Нажмите «Запустить обработку», чтобы оформить документ.</p>
+            {projectId && <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-violet-200 bg-violet-50/40 p-4">
+              <div className="min-w-[12rem] flex-1">
+                <h3 className="font-semibold">Проверка содержания</h3>
+                <p className="mt-1 text-sm text-zinc-600">{approval
+                  ? 'Выбрано изменений для копии документа — ' + approval.changes.length + '. Исходный файл сохранится.'
+                  : 'Локальный ИИ предложит правки и недостающие разделы. Этот шаг можно пропустить.'}</p>
+              </div>
+              <ContentReview projectId={projectId} topic={payload.lab_title} disabled={busy}
+                approved={approval} onApply={value => setApproval(value.changes.length ? value : undefined)} />
+            </div>}
             <div className="flex justify-between">
-              <button type="button" className="text-sm font-medium text-zinc-600" onClick={() => goToStep(3)}>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={() => goToStep(3)}>
                 ← Назад
               </button>
               <button
                 type="button"
                 disabled={processButtonLocked}
                 onClick={() => void runProcess()}
-                className={`rounded-full px-6 py-2.5 text-sm font-semibold text-white ${
-                  processButtonLocked ? 'cursor-not-allowed bg-zinc-400 opacity-70' : 'bg-brand'
-                }`}
+                className="btn-primary"
               >
                 {processButtonLocked ? 'Обработка…' : 'Запустить обработку'}
               </button>
@@ -648,7 +665,7 @@ export function NewProjectPage() {
         )}
 
         {step === 5 && (
-          <div className="space-y-6">
+          <div className="space-y-6 panel-enter">
             <h2 className="text-lg font-semibold">Проверка и предпросмотр</h2>
             {report ? (
               <ReportSummary report={report} />
@@ -660,14 +677,14 @@ export function NewProjectPage() {
               <DocxPreview blob={previewBlob} />
             </div>
             <div className="flex flex-wrap justify-between gap-3">
-              <button type="button" className="text-sm font-medium text-zinc-600 hover:text-zinc-900" onClick={() => goToStep(4)}>
+              <button type="button" className="btn-secondary" onClick={() => goToStep(4)}>
                 ← Назад
               </button>
               <button
                 type="button"
                 disabled={!report}
                 onClick={() => advanceToStep(6)}
-                className="rounded-full bg-brand px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                className="btn-primary disabled:opacity-50"
               >
                 Далее →
               </button>
@@ -677,25 +694,30 @@ export function NewProjectPage() {
 
         {step === 6 && (
           <div className="flex flex-col items-center gap-4 py-12">
-            <p className="text-sm text-zinc-600">Выберите формат готового документа.</p>
+            <p className="text-sm text-zinc-600">{pdfUnavailable ? 'PDF недоступен. Скачайте отчёт в Word.' : 'Выберите формат готового документа.'}</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 className="btn-primary px-8 py-3 text-base"
                 disabled={downloadBusy !== null}
-                onClick={() => void handleDownloadDocx()}
+                onClick={() => void handleDownload('docx')}
               >
                 {downloadBusy === 'docx' ? 'Загрузка…' : 'Скачать DOCX'}
               </button>
               <button
                 type="button"
                 className="btn-secondary px-8 py-3 text-base"
-                disabled={downloadBusy !== null}
-                onClick={() => void handleDownloadPdf()}
+                disabled={downloadBusy !== null || pdfUnavailable}
+                onClick={() => void handleDownload('pdf')}
               >
                 {downloadBusy === 'pdf' ? 'Загрузка…' : 'Скачать PDF'}
               </button>
             </div>
+            <button type="button" className="text-sm font-medium text-brand" disabled={downloadBusy !== null}
+              onClick={() => {
+                if (user && projectId) clearWizardSession(user.userId, projectId);
+                navigate('/history');
+              }}>К истории отчётов →</button>
           </div>
         )}
       </div>

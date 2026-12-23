@@ -1,6 +1,6 @@
 from ml.ollama_client import ask_ollama_json
 from ml.text_utils import compact_text, extract_json_from_text, normalize_text
-from ml.language_guard import force_russian_in_dict
+import re
 
 
 SECTION_RULES = {
@@ -22,7 +22,7 @@ SECTION_RULES = {
     },
     "references": {
         "title": "Список литературы",
-        "signals": ["список литературы", "литература", "источники", "библиографический список"],
+        "signals": ["список использованных источников", "список литературы", "литература", "источники", "библиографический список"],
     },
 }
 
@@ -36,6 +36,9 @@ def analyze_report_structure(document_text: str) -> tuple[dict, bool]:
 
 
 def analyze_report_structure_ollama(document_text: str) -> dict:
+    text = document_text.strip()
+    if len(text) > 5000:
+        text = text[:3000] + '\n…\n' + text[-1900:]
     prompt = f"""
 Проанализируй структуру русскоязычного учебного отчёта.
 
@@ -58,22 +61,21 @@ def analyze_report_structure_ollama(document_text: str) -> dict:
 }}
 
 Текст отчёта:
-{compact_text(document_text, 5000)}
+{compact_text(text, 5000)}
 """
 
     data = extract_json_from_text(ask_ollama_json(prompt))
-    data = force_russian_in_dict(data)
-
-    found = data.get("found_sections", [])
-    missing = data.get("missing_sections", [])
-
-    valid = {"introduction", "theory", "practice", "conclusion", "references"}
-    found = [item for item in found if item in valid]
-    missing = [item for item in missing if item in valid]
-
-    for key in valid:
-        if key not in found and key not in missing:
-            missing.append(key)
+    if not isinstance(data, dict) or not isinstance(data.get('found_sections'), list):
+        raise ValueError('Некорректный ответ модели')
+    detected = data['found_sections']
+    if any(not isinstance(key, str) or key not in SECTION_RULES for key in detected):
+        raise ValueError('Неизвестный раздел')
+    # Never translate machine identifiers. Explicit headings take priority even
+    # when the LLM only sees the beginning and the end of a long document.
+    headings = {normalize_text(re.sub(r'^\s*[0-9.]+\s*', '', line)) for line in document_text.splitlines()}
+    found = [key for key, rule in SECTION_RULES.items()
+             if key in detected or headings.intersection(rule['signals'])]
+    missing = [key for key in SECTION_RULES if key not in found]
 
     return {
         "found_sections": found,
@@ -89,7 +91,7 @@ def analyze_report_structure_fallback(document_text: str) -> dict:
     missing = []
 
     for key, data in SECTION_RULES.items():
-        if any(signal in text for signal in data["signals"]):
+        if any(' ' + signal + ' ' in ' ' + text + ' ' for signal in data["signals"]):
             found.append(key)
         else:
             missing.append(key)

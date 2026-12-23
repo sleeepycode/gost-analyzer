@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, Any, List
 
 import requests
+import re
 
 from app.core.config import settings
 
@@ -140,6 +141,7 @@ class MLClient:
         payload = {
             "project_id": project_id,
             "document_text": document_text,
+            "analysis_only": True,
             "image_paths": [],
             "image_urls": [],
             "images": images,
@@ -175,12 +177,16 @@ class MLClient:
         logger.info("Sending request to ML: %s/analyze", self.base_url)
 
         try:
-            response = requests.post(
-                f"{self.base_url}/analyze",
-                json=payload,
-                timeout=self.timeout,
-                headers={"Content-Type": "application/json"},
-            )
+            if not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]|ml-service)(?::[0-9]{1,5})?', self.base_url):
+                raise ValueError('Внешний ML-сервис отключён')
+            with requests.Session() as session:
+                session.trust_env = False
+                response = session.post(
+                    f"{self.base_url}/analyze", json=payload,
+                    timeout=(3, min(self.timeout, 110)), allow_redirects=False,
+                )
+                if response.is_redirect:
+                    raise ValueError('Перенаправление ML запрещено')
 
             logger.info("ML response HTTP status=%s", response.status_code)
 

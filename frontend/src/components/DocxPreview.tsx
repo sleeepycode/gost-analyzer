@@ -65,7 +65,7 @@ export function DocxPreview({ blob, className = '' }: DocxPreviewProps) {
       {error && <p className="mb-2 text-sm text-amber-800">{error}</p>}
       <div
         ref={containerRef}
-        className="max-h-[min(70vh,640px)] overflow-auto rounded-xl border border-zinc-200 bg-white p-4 docx-preview-host"
+        className="max-h-[min(70vh,640px)] overflow-auto rounded-xl border border-zinc-200 bg-surface p-4 docx-preview-host"
       />
     </div>
   );

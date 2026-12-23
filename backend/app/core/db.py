@@ -21,9 +21,11 @@ class Base(DeclarativeBase):
 
 def init_db() -> None:
     """Создать таблицы, если их ещё нет (удобно при sqlite без alembic)."""
+    import app.models.academic  # noqa: F401
     import app.models.project  # noqa: F401
     import app.models.task  # noqa: F401
     import app.models.user  # noqa: F401
+    import app.models.user_profile  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 

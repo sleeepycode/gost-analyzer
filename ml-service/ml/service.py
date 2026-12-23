@@ -30,7 +30,8 @@ def _build_fast_image_item(image_path: str, index: int) -> dict:
 def _analyze_project_raw(
     document_text: str,
     image_paths: list[str],
-    topic: str = "лабораторной работы"
+    topic: str = "лабораторной работы",
+    analysis_only: bool = False,
 ) -> dict:
     errors = []
     ai_used_total = False
@@ -39,18 +40,17 @@ def _analyze_project_raw(
     image_paths = image_paths or []
     topic = topic or "лабораторной работы"
 
-    if not document_text.strip():
-        errors.append("document_text is empty")
+    if document_text.strip():
+        structure, ai_used_total = analyze_report_structure(document_text)
+    else:
+        structure = {'found_sections': [], 'missing_sections': [], 'has_required_structure': False}
+        if not image_paths:
+            errors.append('document_text is empty')
 
-    structure, used = analyze_report_structure(document_text)
-    ai_used_total = ai_used_total or used
-
-    generated, bibliography, suggestions, used = build_content_suggestions(
-        structure,
-        topic,
-        document_text
-    )
-    ai_used_total = ai_used_total or used
+    generated, bibliography, suggestions = [], [], []
+    if not analysis_only and document_text.strip():
+        generated, bibliography, suggestions, used = build_content_suggestions(structure, topic, document_text)
+        ai_used_total = ai_used_total or used
 
     report = {
         "found_sections": structure["found_sections"],
@@ -118,7 +118,8 @@ def analyze_project(
         result = _analyze_project_raw(
             document_text=document_text,
             image_paths=image_paths,
-            topic=topic
+            topic=topic,
+            analysis_only=kwargs.get("analysis_only", False),
         )
 
         logger.info("ML analyze_project finished successfully")
