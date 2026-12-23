@@ -56,7 +56,7 @@ def mock_external_services(monkeypatch, tmp_path):
             'project_id': project_id,
         }
 
-    def fake_apply(project_id: str, title_page: dict, topic: str, ml_response=None) -> dict:
+    def fake_apply(project_id: str, title_page: dict, topic: str, ml_response=None, uploaded_images=None) -> dict:
         return {'status': 'completed', 'project_id': project_id, 'topic': topic}
 
     def fake_info(project_id: str) -> dict:
@@ -88,9 +88,9 @@ def mock_external_services(monkeypatch, tmp_path):
     monkeypatch.setattr(doc_service_client, 'assemble_from_draft', fake_assemble_from_draft)
     monkeypatch.setattr(orchestrator, 'extract_via_doc_service', fake_extract)
 
-    def fake_pipeline(docx_path, project_id, title_page, topic, output_pdf_path, output_docx_path):
+    def fake_pipeline(docx_path, project_id, title_page, topic, output_pdf_path, output_docx_path, uploaded_images=None):
         fake_extract(docx_path, project_id)
-        result = fake_apply(project_id, title_page, topic)
+        result = fake_apply(project_id, title_page, topic, uploaded_images=uploaded_images)
         fake_download_pdf(project_id, output_pdf_path)
         fake_download_docx(project_id, output_docx_path)
         return result
@@ -104,7 +104,7 @@ def mock_external_services(monkeypatch, tmp_path):
     monkeypatch.setattr(orchestrator, 'run_blank_project_pipeline', fake_blank_pipeline)
     monkeypatch.setattr(doc_service_client, 'ping', lambda: {'ok': True})
 
-    def fake_analyze_image_file(image_path, topic, document_text=''):
+    def fake_analyze_image_file(image_path, topic, document_text='', project_id=None):
         return {
             'path': str(image_path),
             'type': 'diagram',

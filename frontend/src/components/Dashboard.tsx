@@ -1,3 +1,4 @@
+import { SectionHeader, SectionIcon } from '@/components/SectionHeader';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { deleteProject, processing, projectLink, renameProject, statuses, type Project } from '@/api/projects';
@@ -46,7 +47,7 @@ function ProjectDialog({ action, close, done }: {
   }
 
   return (
-    <dialog ref={ref} aria-labelledby="dialog-title" className="w-[min(92vw,28rem)] rounded-2xl p-6 text-ink shadow-xl backdrop:bg-ink/35"
+    <dialog ref={ref} aria-labelledby="dialog-title" className="w-[min(92vw,28rem)] rounded-2xl bg-surface p-6 text-ink shadow-xl backdrop:bg-black/40"
       onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); void submit(); }}>
         <h2 id="dialog-title" className="text-xl font-semibold">{removing ? 'Удалить проект?' : 'Переименовать проект'}</h2>
@@ -82,7 +83,7 @@ function ProjectRow({ project, act }: { project: Project; act: (action: Action) 
     { mode: 'delete', label: 'Удалить', path: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7' },
   ] as const;
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-canvas/70 sm:px-6 md:grid-cols-[minmax(0,1fr)_7rem_11rem_5.5rem]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 transition-colors hover:bg-violet-50/40 sm:px-6 md:grid-cols-[minmax(0,1fr)_7rem_11rem_5.5rem]">
       <div className="col-span-2 flex min-w-0 items-center gap-3 md:col-span-1">
         <span aria-hidden="true" className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${blank ? colors.draft : colors.uploaded}`}>
           <svg width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" viewBox="0 0 24 24">
@@ -154,16 +155,17 @@ export function Dashboard({ userId }: { userId: string }) {
   }
 
   return (
-    <section className="mx-auto max-w-6xl space-y-6 md:pt-4">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-3xl font-bold tracking-tight">Мои проекты</h1>
-        <div className="grid w-full gap-2 sm:flex sm:w-auto">
-          <Link className="btn-secondary" to="/project/new" onClick={() => { try { clearWizardSession(userId); } catch { /* Storage is optional. */ } }}>Загрузить DOCX</Link>
+    <section className="section-page max-w-6xl">
+      <SectionHeader section="history" title="История отчётов">
+        Здесь хранятся черновики и готовые работы. Откройте отчёт, чтобы продолжить с места остановки.
+      </SectionHeader>
+      <div className="card-panel history-panel">
+        <div className="history-actions">
+          <h2 className="panel-title"><SectionIcon name="subjects" />Мои работы</h2>
+          <Link className="btn-secondary" to="/project/new" onClick={() => { try { clearWizardSession(userId); } catch { /* Storage is optional. */ } }}><SectionIcon name="upload" />Загрузить DOCX</Link>
           <Link className="btn-primary" to="/project/new/blank"><span aria-hidden="true">＋</span>Создать отчёт</Link>
         </div>
-      </header>
-      <div className="card-panel">
-        <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_11rem_11rem_13rem]">
+        <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_11rem_11rem_13rem]">
           <label className="relative">
             <svg className="absolute left-3 top-3 text-zinc-400" width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
@@ -181,7 +183,7 @@ export function Dashboard({ userId }: { userId: string }) {
           <select className="input-field" aria-label="Сортировка" value={filters.sort} onChange={e => filter({ sort: e.target.value })}>
             <option value="updated_at:desc">Недавно изменённые</option>
             <option value="created_at:desc">Сначала новые</option><option value="created_at:asc">Сначала старые</option>
-            <option value="title:asc">По алфавиту</option><option value="title:desc">В обратном порядке</option>
+            <option value="title:asc">По алфавиту</option>
           </select>
         </div>
         {notice && <p className="px-5 pb-3 text-sm text-teal-700" role="status">{notice}</p>}
@@ -189,6 +191,7 @@ export function Dashboard({ userId }: { userId: string }) {
           : !page ? <p className="p-8 text-center text-sm text-zinc-600" role="status">Загружаем проекты…</p>
           : !page.items.length ? (
             <div className="space-y-3 border-t border-line px-5 py-16 text-center">
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-brand-light text-brand"><SectionIcon name="history" size={26} /></span>
               <h2 className="text-lg font-semibold">{filtered ? 'Проекты не найдены' : 'Здесь появятся ваши работы'}</h2>
               {filtered ? <button className="btn-secondary" onClick={() => filter(defaults)}>Сбросить фильтры</button>
                 : <p className="text-sm text-zinc-600">Создайте первый отчёт в редакторе или загрузите документ Word.</p>}

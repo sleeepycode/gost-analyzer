@@ -48,6 +48,17 @@ async function request<T>(path: string, method = 'GET', body?: object): Promise<
   return parseJsonOrThrow(response) as Promise<T>;
 }
 
+export function avatarSrc(url: string) {
+  return url.startsWith('/storage/') ? getApiBase() + url : url;
+}
+
+export async function uploadAvatar(file: File): Promise<Profile> {
+  const body = new FormData();
+  body.append('file', file);
+  const response = await apiFetch(getApiBase() + '/users/me/avatar', { method: 'POST', body });
+  return parseJsonOrThrow(response) as Promise<Profile>;
+}
+
 export const getProfile = () => request<Profile>('profile');
 export const updateProfile = (changes: Partial<Omit<Profile, 'user_id' | 'email'>>) =>
   request<Profile>('profile', 'PATCH', changes);

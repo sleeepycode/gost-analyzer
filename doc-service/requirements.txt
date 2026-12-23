@@ -4,7 +4,7 @@ sqlalchemy
 pydantic
 pydantic-settings
 python-multipart
-python-docx
+python-docx>=1.2.0
 pytest
 httpx
 kombu

@@ -13,6 +13,7 @@ export type WizardSession = {
   selectedIds: string[];
   report: Record<string, unknown> | null;
   processingStarted: boolean;
+  approval?: import('@/components/ContentReview').Approval;
 };
 
 function key(userId: string, projectId: string) {

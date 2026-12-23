@@ -1,3 +1,4 @@
+import { SectionHeader } from '@/components/SectionHeader';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { downloadProjectBlob } from '@/api/client';
@@ -65,13 +66,10 @@ export function ProjectPreviewPage() {
   const heading = typeof state?.title === 'string' ? state.title : 'Проект';
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div>
-        <Link to="/" className="text-sm font-medium text-zinc-500 hover:text-brand">
-          ← Главная
-        </Link>
-        <h1 className="mt-2 break-words text-xl font-semibold text-zinc-900">{heading}</h1>
-      </div>
+    <div className="section-page max-w-4xl">
+      <SectionHeader section="preview" title={heading}>
+        <Link to="/history" className="font-medium text-brand hover:underline">← К истории отчётов</Link>
+      </SectionHeader>
 
       <div className="card-panel p-6 md:p-8">
         {err && (

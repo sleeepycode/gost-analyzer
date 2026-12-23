@@ -141,3 +141,64 @@ def test_extract_images_have_paths(
     for img in images:
         assert img["path"]
         assert Path(img["path"]).exists()
+
+
+def test_upload_keeps_original_objects_and_ignores_ai_replacements(client):
+    from base64 import b64encode
+    from docx import Document
+    from docx.oxml import OxmlElement
+    from PIL import Image
+
+    picture = io.BytesIO()
+    Image.new('RGB', (40, 20), 'blue').save(picture, 'PNG')
+    doc = Document()
+    doc.add_paragraph('Аннотация до введения')
+    doc.add_heading('Введение', level=1)
+    doc.add_paragraph('Исходные данные').add_run(' сохранены').bold = True
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = '42 мс'
+    p = doc.add_paragraph()
+    p.add_run().add_picture(picture)
+    p.add_run().add_picture(picture)
+    doc.add_paragraph()._p.append(OxmlElement('m:oMath'))
+    source = io.BytesIO()
+    doc.save(source)
+    result = client.post('/documents/extract', files={'file': ('work.docx', source.getvalue())})
+    assert result.status_code == 200
+    assert len(result.json()['images']) == 2
+    result = client.post('/documents/apply_ml_changes', json={
+        'project_id': result.json()['project_id'],
+        'title_page': {'lab_title': 'Заголовок', 'faculty': 'Факультет'},
+        'ml_response': {'generated_sections': [{'section': 'introduction', 'text': 'Подмена'}],
+                        'bibliography': ['Вымышленный источник']},
+        'uploaded_images': [{'data_base64': b64encode(picture.getvalue()).decode(), 'caption': 'Схема'}],
+    })
+    assert result.status_code == 200
+    output = Document(io.BytesIO(result.content))
+    text = [p.text for p in output.paragraphs]
+    assert 'Факультет' in text and 'Аннотация до введения' in text
+    assert text.count('Исходные данные сохранены') == 1
+    assert 'Подмена' not in text and 'Вымышленный источник' not in str(text)
+    assert len(output.inline_shapes) == 3 and text[-1] == 'Рисунок 3 — Схема'
+    assert output.tables[0].cell(0, 0).text == '42 мс'
+    assert output.element.body.xpath('.//m:oMath')
+
+
+def test_malformed_docx(client):
+    result = client.post('/documents/extract', files={'file': ('broken.docx', b'not a docx')})
+    assert result.status_code == 422
+
+
+def test_failed_pdf_conversion_does_not_reuse_old_file(monkeypatch, tmp_path):
+    from app.services import document_assembler as assembler
+    from types import SimpleNamespace
+    source = tmp_path / 'old.docx'
+    cached = tmp_path / 'old.pdf'
+    cached.write_bytes(b'%PDF-1.4\n%%EOF')
+    monkeypatch.setattr(assembler, '_office', lambda: 'soffice')
+
+    def failed(command, **kwargs):
+        assert any(arg.startswith('-env:UserInstallation=file:') for arg in command)
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(assembler.subprocess, 'run', failed)
+    assert not assembler.convert_docx_to_pdf(str(source), str(cached))

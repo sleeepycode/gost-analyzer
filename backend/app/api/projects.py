@@ -35,6 +35,7 @@ from app.schemas.project import (
 )
 from app.services.project_catalog import list_for_user, summarize, touch_draft
 from app.services import orchestrator
+from app.services.content_review import ReviewRequest, approved_copy, review_project
 from app.services import project_metadata as pm
 from app.services.download_files import resolve_project_output
 from app.services.image_suggestions_engine import build_image_suggestions_from_metadata
@@ -357,6 +358,15 @@ def export_project(
     return response
 
 
+@router.post("/{project_id}/review")
+def review_content(project_id: str, body: ReviewRequest, current_user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    project = _owned_project(project_id, db, current_user)
+    db.expunge(project)
+    db.commit()
+    return review_project(project, body)
+
+
 @router.post("/{project_id}/process", response_model=ProjectProcessResponse)
 def process_project_document(
     project_id: str,
@@ -365,7 +375,8 @@ def process_project_document(
     department: str = Form(...),
     student_group: str = Form(...),
     lab_title: str = Form(...),
-    lab_number: str = Form(...),
+    lab_number: str = Form(""),
+    review_selection: str | None = Form(None),
     student_name: str = Form(...),
     reviewer_name: str = Form(...),
     discipline: str = Form(...),
@@ -376,8 +387,10 @@ def process_project_document(
     """
     Связка doc-service: extract → apply_ml_changes → download PDF + DOCX.
     """
-    project = _owned_project(project_id, db, current_user)
+    project = _owned_project(project_id, db, current_user, lock=True)
     _check_user(current_user, user_id)
+    if project.status in (ProjectStatus.PROCESSING, ProjectStatus.ANALYZING):
+        raise HTTPException(409, "Проект уже обрабатывается.")
 
     is_blank_project = str(project.source_type) == ProjectSourceType.BLANK.value
     docx_path = None if is_blank_project else resolve_primary_project_docx(project)
@@ -389,6 +402,7 @@ def process_project_document(
         pm.save(project, meta)
         raise HTTPException(status_code=400, detail="В проекте нет DOCX для обработки.")
 
+    revised = approved_copy(docx_path, review_selection) if review_selection and docx_path else None
     payload = {
         "faculty": faculty,
         "department": department,
@@ -411,17 +425,17 @@ def process_project_document(
         warnings=[],
     )
     db.add(task)
-    db.commit()
-    db.refresh(task)
-
+    db.flush()
+    try:
+        if not is_blank_project:
+            task.input_path = copy_project_file_to_task_input(task.id, docx_path, revised)
+    except OSError as exc:
+        db.rollback()
+        raise HTTPException(503, "Не удалось подготовить копию отчёта. Повторите попытку.") from exc
+    input_path = task.input_path
     project.status = ProjectStatus.PROCESSING
     db.commit()
-
-    input_path = (
-        str(get_project_draft_path(project_id))
-        if is_blank_project
-        else copy_project_file_to_task_input(task.id, docx_path)
-    )
+    db.refresh(task)
 
     if topic and topic.strip():
         meta = pm.load(project)
@@ -497,8 +511,8 @@ def apply_image_suggestions(
     applied: list[str] = []
     id_set = set(body.suggestion_ids)
     for item in suggestions:
-        if item.get("id") in id_set:
-            item["applied"] = True
+        item["applied"] = item.get("id") in id_set
+        if item["applied"]:
             applied.append(item["id"])
     meta["image_suggestions"] = suggestions
     pm.save(project, meta)

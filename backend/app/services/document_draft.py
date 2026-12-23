@@ -17,6 +17,7 @@ def build_default_draft(project_id: str, title: str = "") -> DocumentDraft:
         project_id=project_id,
         source_type="blank",
         title_page={"lab_title": title.strip()},
+        settings={"sectionNumbering": True, "captionNumbering": True},
         sections=[DraftSection(id=section_id, title=section_title) for section_id, section_title in DEFAULT_SECTIONS],
     )
 

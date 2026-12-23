@@ -428,7 +428,7 @@ def test_upload_additional_files_to_existing_project_separates_input_and_images(
         assert "scan.jpg" in metadata.get("image_ml_results", {})
 
 
-def test_post_process_project_runs_same_pipeline_as_tasks(tmp_path):
+def test_post_process_project_runs_same_pipeline_as_tasks(tmp_path, monkeypatch):
     with _client(tmp_path) as client:
         upload_files = {
             "file": (
@@ -452,6 +452,13 @@ def test_post_process_project_runs_same_pipeline_as_tasks(tmp_path):
             "reviewer_name": "Петров П.П.",
             "discipline": "Программирование",
         }
+        def fail_copy(*args):
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr("app.api.projects.copy_project_file_to_task_input", fail_copy)
+            assert client.post(f"/projects/{project_id}/process", data=form).status_code == 503
+
         proc_resp = client.post(f"/projects/{project_id}/process", data=form)
         assert proc_resp.status_code == 200
         body = proc_resp.json()

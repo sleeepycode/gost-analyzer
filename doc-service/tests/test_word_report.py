@@ -91,7 +91,7 @@ def test_fields_and_image():
     draft.images = [dict(image_id='i', data_base64=base64.b64encode(data.getvalue()).decode())]
     doc = Document(export(draft))
     assert not doc.sections[0].different_first_page_header_footer
-    assert 'TOC ' in doc._element.xml and 'updateFields' in doc.settings.element.xml
+    assert 'PAGEREF gost_heading_0' in doc._element.xml and 'updateFields' in doc.settings.element.xml
     assert len(doc.inline_shapes) == 1
     assert any(p.style.name == 'Caption' and p.text == 'Схема' for p in doc.paragraphs)
     assert len(doc._element.xpath('//w:br[@w:type="page"]')) == 2
@@ -207,7 +207,7 @@ def test_section_numbers_with_rich_and_plain_headings():
     ])
     doc = Document(export(draft))
     assert [p.text for p in doc.paragraphs if p.style.name.startswith('Heading')] == [
-        '1 Введение', '1.1 Цель', '1.2 Задачи', '2 Опыт', '2.1 Ход работы']
+        'Введение', 'Цель', 'Задачи', '1 Опыт', '1.1 Ход работы']
     assert draft.sections[0].title == 'Введение'
 
 

@@ -1,5 +1,6 @@
 """Проверка входного DOCX перед отправкой в doc-service (без правки файла)."""
 
+import re
 from docx import Document
 
 
@@ -44,6 +45,27 @@ def _is_content_valid(metrics: dict) -> tuple[bool, list[str]]:
             "В файле обязателен текст. Допускаются также таблицы, изображения и другие элементы."
         )
     return len(errors) == 0, errors
+
+
+def gost_checks(path):
+    """Non-blocking checks on the final copy, after selected edits."""
+    doc = Document(path)
+    lines = [p.text.strip().casefold() for p in doc.paragraphs]
+    titles = {re.sub(r'^\d+(?:\.\d+)*\.?\s+', '', line).rstrip('.') for line in lines}
+    missing = [name for name in ('реферат', 'введение', 'заключение', 'список использованных источников')
+               if name not in titles]
+    if missing:
+        yield 'Для отчёта о НИР проверьте названия и наличие разделов — ' + ', '.join(missing) + '.'
+    if 'содержание' not in titles:
+        yield 'Если в итоговом отчёте о НИР больше 10 страниц, добавьте содержание с номерами страниц.'
+    for label, count in [('таблица', len(doc.tables)), ('рисунок', len(doc.inline_shapes))]:
+        labels = [line for line in lines if re.match(rf'^{label}\s+(?:[а-яa-z]\.)?\d+', line)]
+        if len(labels) < count:
+            yield f'Проверьте подписи «{label.capitalize()}» и ссылки в тексте. Объектов {count}, подписей {len(labels)}.'
+    if doc.tables:
+        yield 'Если таблица перенесена на другую страницу, проверьте надпись «Продолжение таблицы» с её номером.'
+    if doc.element.xpath('//m:oMath') and not any(re.match(r'^где\s', s) for s in lines):
+        yield 'Проверьте пояснения к формулам. Начните со слова «где» без двоеточия, каждый символ поясните с новой строки.'
 
 
 def validate_source_document(source_path: str) -> dict:

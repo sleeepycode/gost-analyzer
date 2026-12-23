@@ -1,3 +1,4 @@
+from base64 import b64encode
 from pathlib import Path
 from typing import Any
 
@@ -7,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.models.project import Project, ProjectSourceType, ProjectStatus
 from app.models.task import DocumentTask, TaskStatus
 from app.services import orchestrator
-from app.services import ml_client
 from app.services import project_metadata as pm
 from app.services.reporting import save_report
 from app.services.storage import (
@@ -16,7 +16,7 @@ from app.services.storage import (
     save_project_output_files,
 )
 from app.core.errors import raise_api_error
-from app.services.validator import validate_source_document
+from app.services.validator import gost_checks, validate_source_document
 from app.services.document_draft import load_draft
 
 
@@ -27,13 +27,20 @@ def _build_uploaded_images_for_doc_service(project: Project | None, meta: dict |
     images = []
     from app.services.storage import get_project_root
     root = get_project_root(project.id)
-    for image_name in meta.get('images') or []:
-        image_path = root / 'images' / image_name
-        if not image_path.exists():
+    for suggestion in meta.get('image_suggestions') or []:
+        if not suggestion.get('applied'):
             continue
-        item = ml_client.build_image_item(image_path, source='user_uploaded_image')
-        item['insert_before_paragraph'] = None
-        images.append(item)
+        name = suggestion['image_name']
+        folder = (root / 'images').resolve()
+        image_path = (folder / name).resolve()
+        if image_path.parent != folder or not image_path.is_file():
+            raise ValueError('Выбранное изображение недоступно. Загрузите его повторно.')
+        with image_path.open('rb') as stream:
+            data = stream.read(12_000_001)
+        if not data or len(data) > 12_000_000:
+            raise ValueError('Выберите непустое изображение до 12 МБ.')
+        images.append({'image_id': suggestion['id'], 'caption': suggestion.get('caption'),
+                       'data_base64': b64encode(data).decode('ascii')})
     return images
 
 
@@ -66,7 +73,8 @@ def run_document_task_pipeline(
     output_docx = output_paths['docx']
     report_path = get_report_path(task.id)
     task.input_path = input_path
-    doc_service_project_id = project.id if project else task.id
+    # A retry cannot overwrite files being downloaded by an earlier job.
+    doc_service_project_id = project.id if is_blank_project else task.id
 
     metadata_topic: str | None = None
     project_meta = None
@@ -160,6 +168,11 @@ def run_document_task_pipeline(
             _update_project_status(db, project, ProjectStatus.PROCESSING)
 
         ml_response = process_result.get('ml_response') or process_result
+        if output_docx and Path(output_docx).is_file():
+            validation['warnings'].extend(gost_checks(output_docx))
+        if process_result.get('pdf_unavailable'):
+            output_pdf = None
+            validation['warnings'].append('Не удалось создать PDF. Отчёт доступен в формате Word.')
 
         report = {
             'status': 'completed',
@@ -198,7 +211,7 @@ def run_document_task_pipeline(
 
     save_report(report_path, report)
     task.status = TaskStatus.COMPLETED
-    task.output_path = output_pdf
+    task.output_path = output_pdf or output_docx
     task.payload = {
         **(task.payload or {}),
         'output_paths': {'pdf': output_pdf, 'docx': output_docx},
@@ -220,7 +233,9 @@ def run_document_task_pipeline(
             meta['errors'] = []
             pm.save(project, meta)
         except Exception:
-            pass
+            # Downloads can still use the task files when the extra project copy failed.
+            import logging
+            logging.getLogger(__name__).exception('Failed to copy task output for project %s', project.id)
         _update_project_status(db, project, ProjectStatus.READY)
 
     return {

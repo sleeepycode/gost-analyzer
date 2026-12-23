@@ -12,13 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import re
 
 from app.core.config import settings
 
 
 def _base_url() -> str | None:
     base = (settings.ml_service_base_url or '').strip().rstrip('/')
-    return base or None
+    if not re.fullmatch(r'http://(?:127\.0\.0\.1|localhost|\[::1\]|ml-service)(?::[0-9]{1,5})?', base):
+        return None
+    return base
 
 
 def _backend_public_url() -> str:
@@ -34,7 +37,7 @@ def ping() -> dict:
     if not base:
         return {'ok': False, 'error': 'ml_service_base_url не задан'}
     try:
-        with httpx.Client(timeout=10.0) as client:
+        with httpx.Client(trust_env=False, timeout=10.0) as client:
             response = client.get(f'{base}/health')
         if response.is_success:
             return {'ok': True, 'status_code': response.status_code}
@@ -101,7 +104,7 @@ def analyze_images(
         'topic': topic or 'лабораторной работы',
     }
 
-    with httpx.Client(timeout=float(getattr(settings, 'ml_timeout', 900))) as client:
+    with httpx.Client(trust_env=False, timeout=float(getattr(settings, 'ml_timeout', 900))) as client:
         response = client.post(f'{base}/analyze', json=payload)
     if not response.is_success:
         detail = response.text[:500]

@@ -1,3 +1,4 @@
+import { SectionHeader, SectionIcon } from '@/components/SectionHeader';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createBlankProject, getProjectDraft, updateProjectDraft } from '@/api/client';
@@ -72,67 +73,75 @@ export function CreateReport({ userId }: Props) {
   }
 
   return (
-    <form className="card-panel mx-auto max-w-2xl p-5 md:p-8" onSubmit={e => { e.preventDefault(); void startProject(); }}>
-      <Link to="/" className="text-sm font-medium text-zinc-500 hover:text-brand">← Главная</Link>
-      <h1 className="mt-4 text-2xl font-bold">Новый отчёт</h1>
-      <fieldset disabled={busy || !!projectId} className="mt-5 grid min-w-0 gap-4 text-sm font-medium sm:grid-cols-3">
-        <label className="grid gap-1.5 sm:col-span-2">Название работы
-          <input required className="input-field" value={title} onChange={e => setTitle(e.target.value)}
-            placeholder="Исследование алгоритмов сортировки" />
-        </label>
-        <label className="grid gap-1.5">Номер работы
-          <input className="input-field" value={number} placeholder="Например, 3" onChange={e => setNumber(e.target.value)} />
-        </label>
-      </fieldset>
-      {loading ? <p role="status" className="mt-5 text-sm">Загружаем данные кабинета…</p> : (
-        <fieldset disabled={busy || !!projectId} className="mt-5 min-w-0 space-y-4 text-sm">
-          {warning && <p role="alert" className="text-amber-800">{warning}</p>}
-          {profile && prefs && (
-            <div className="card-panel-muted space-y-1 [overflow-wrap:anywhere]">
-              <div className="flex flex-wrap justify-between gap-2">
-                <strong>{workTypes[prefs.work_type]}</strong>
-                <Link to="/profile" className="font-medium text-brand">Личный кабинет</Link>
-              </div>
-              <p>{[studentName(profile), profile.student_group, profile.department].filter(Boolean).join(' · ') || 'ФИО и группу можно указать на титульном листе.'}</p>
-              <p className="text-zinc-600">{prefs.font_family}, {prefs.font_size_pt} пт · Интервал {prefs.line_spacing.toLocaleString('ru-RU')}</p>
-            </div>
-          )}
-          <label className="grid gap-1.5 font-medium">Дисциплина
-            <select className="input-field" value={subjectId} onChange={e => {
-              const id = e.target.value;
-              setSubjectId(id);
-              const ids = courses.find(s => s.id === id)?.teacher_ids ?? [];
-              const matches = staff.filter(t => ids.includes(t.id));
-              setTeacherId(matches.length === 1 ? matches[0].id : '');
-              setReviewer('');
-            }}>
-              <option value="">Не выбрана</option>
-              {courses.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}
-              <option value="manual">Ввести вручную</option>
-            </select>
+    <div className="section-page max-w-3xl">
+      <SectionHeader section="new" title="Новый отчёт">
+        Укажите название работы. Остальные данные можно заполнить позже в редакторе.
+      </SectionHeader>
+      <form className="card-panel section-panel" onSubmit={e => { e.preventDefault(); void startProject(); }}>
+        <h2 className="panel-title"><SectionIcon name="new" />Сведения о работе</h2>
+        <fieldset disabled={busy || !!projectId} className="mt-5 grid min-w-0 gap-4 text-sm font-medium sm:grid-cols-3">
+          <label className="grid gap-1.5 sm:col-span-2">Название работы
+            <input required className="input-field" value={title} onChange={e => setTitle(e.target.value)}
+              placeholder="Исследование алгоритмов сортировки" />
           </label>
-          {subjectId === 'manual' && <input className="input-field" aria-label="Название дисциплины"
-            placeholder="Название дисциплины" value={discipline} onChange={e => setDiscipline(e.target.value)} />}
-          <label className="grid gap-1.5 font-medium">Преподаватель
-            <select className="input-field" value={teacherId} onChange={e => setTeacherId(e.target.value)}>
-              <option value="">Не выбран</option>
-              {options.map(t => <option key={t.id} value={t.id}>{[t.full_name, t.position, t.department].filter(Boolean).join(' · ')}</option>)}
-              <option value="manual">Ввести вручную</option>
-            </select>
-          </label>
-          {teacherId === 'manual' && <input className="input-field" aria-label="ФИО преподавателя"
-            placeholder="ФИО преподавателя" value={reviewer} onChange={e => setReviewer(e.target.value)} />}
-          <label className="flex items-center gap-2">
-            <input type="checkbox" className="h-4 w-4 accent-brand" checked={cover} onChange={e => setCover(e.target.checked)} />
-            Добавить титульный лист
+          <label className="grid gap-1.5">Номер работы
+            <input className="input-field" value={number} placeholder="Например, 3" onChange={e => setNumber(e.target.value)} />
           </label>
         </fieldset>
-      )}
-      {error && <p role="alert" className="mt-4 text-sm text-red-700">{error} {projectId &&
-        <Link className="underline" to={'/project/' + projectId + '/edit'}>Открыть созданный черновик</Link>}</p>}
-      <button className="btn-primary mt-6" disabled={busy || loading || !title.trim()}>
-        {busy ? 'Создаём отчёт…' : projectId ? 'Повторить заполнение' : 'Начать редактирование'}
-      </button>
-    </form>
+        {loading ? <p role="status" className="mt-5 text-sm">Загружаем данные кабинета…</p> : (
+          <fieldset disabled={busy || !!projectId} className="mt-5 min-w-0 space-y-4 text-sm">
+            {warning && <p role="alert" className="text-amber-800">{warning}</p>}
+            {profile && prefs && (
+              <div className="profile-summary space-y-1.5 [overflow-wrap:anywhere]">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <strong>{workTypes[prefs.work_type]}</strong>
+                  <Link to="/profile" className="inline-flex items-center gap-1 font-medium text-brand hover:underline">Личный кабинет <SectionIcon name="arrow" size={15} /></Link>
+                </div>
+                <p>{[studentName(profile), profile.student_group, profile.department].filter(Boolean).join(' · ') || 'ФИО и группу можно указать на титульном листе.'}</p>
+                <p className="text-zinc-600">{prefs.font_family}, {prefs.font_size_pt} пт · Интервал {prefs.line_spacing.toLocaleString('ru-RU')}</p>
+              </div>
+            )}
+            <label className="grid gap-1.5 font-medium">Дисциплина
+              <select className="input-field" value={subjectId} onChange={e => {
+                const id = e.target.value;
+                setSubjectId(id);
+                const ids = courses.find(s => s.id === id)?.teacher_ids ?? [];
+                const matches = staff.filter(t => ids.includes(t.id));
+                setTeacherId(matches.length === 1 ? matches[0].id : '');
+                setReviewer('');
+              }}>
+                <option value="">Не выбрана</option>
+                {courses.map(s => <option value={s.id} key={s.id}>{s.name}</option>)}
+                <option value="manual">Ввести вручную</option>
+              </select>
+            </label>
+            {subjectId === 'manual' && <input className="input-field" aria-label="Название дисциплины"
+              placeholder="Название дисциплины" value={discipline} onChange={e => setDiscipline(e.target.value)} />}
+            <label className="grid gap-1.5 font-medium">Преподаватель
+              <select className="input-field" value={teacherId} onChange={e => setTeacherId(e.target.value)}>
+                <option value="">Не выбран</option>
+                {options.map(t => <option key={t.id} value={t.id}>{[t.full_name, t.position, t.department].filter(Boolean).join(' · ')}</option>)}
+                <option value="manual">Ввести вручную</option>
+              </select>
+            </label>
+            {teacherId === 'manual' && <input className="input-field" aria-label="ФИО преподавателя"
+              placeholder="ФИО преподавателя" value={reviewer} onChange={e => setReviewer(e.target.value)} />}
+            <label className="flex cursor-pointer items-center gap-2.5 font-medium">
+              <input type="checkbox" className="h-4 w-4 accent-brand" checked={cover} onChange={e => setCover(e.target.checked)} />
+              Добавить титульный лист
+            </label>
+          </fieldset>
+        )}
+        {error && <p role="alert" className="mt-4 text-sm text-red-700">{error} {projectId &&
+          <Link className="underline" to={'/project/' + projectId + '/edit'}>Открыть созданный черновик</Link>}</p>}
+        <div className="panel-actions">
+          <Link className="btn-secondary" to="/">На главную</Link>
+          <button className="btn-primary" disabled={busy || loading || !title.trim()}>
+            {busy ? 'Создаём отчёт…' : projectId ? 'Повторить заполнение' : 'Начать редактирование'}
+            <SectionIcon name="arrow" />
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

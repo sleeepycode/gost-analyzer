@@ -31,11 +31,14 @@ class ReportSettings(ProfileData):
     table_of_contents: bool = Field(default=False, strict=True)
 
 
+AvatarPath = Annotated[str, Field(pattern=r"^/storage/avatars/[a-f0-9]{32}\.jpg$")]
+
+
 class ProfileFields(ProfileData):
     first_name: str | None = Field(default=None, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
-    avatar_url: HttpUrl | None = None
+    avatar_url: HttpUrl | AvatarPath | None = None
     university: str | None = Field(default=None, max_length=500)
     faculty: str | None = Field(default=None, max_length=255)
     department: str | None = Field(default=None, max_length=255)
@@ -47,6 +50,7 @@ class ProfileFields(ProfileData):
 
 
 class ProfileUpdate(ProfileFields):
+    avatar_url: HttpUrl | None = None
     display_name: str | None = Field(default=None, max_length=120)
 
     @field_validator("*", mode="before")

@@ -1,623 +1,259 @@
+"""Format the uploaded Word package in place on a private copy.
+
+The analysis is advisory. Reconstructing the body from extracted text would
+discard equations, references, lists, embedded pictures and merged cells.
+"""
+from base64 import b64decode
+from io import BytesIO
 import logging
-import json
+from pathlib import Path
+import re
 import shutil
 import subprocess
-from pathlib import Path
-from typing import Dict, Any
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
-import requests
 from docx import Document
-from docx.shared import Cm
-from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx2pdf import convert as docx_to_pdf
+from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
+from docx.oxml.ns import qn
+from docx.shared import Cm, Mm, Pt, RGBColor, Emu
+from docx.shape import InlineShape
+from docx.table import Table
+from docx.text.paragraph import Paragraph
+from PIL import Image
 
+from app.core.config import settings
+from app.schemas.draft import DraftTitlePage
 from app.services.docx_core import ensure_project_dir, save_json
-from app.services.gost_applier import apply_gost_formatting
-from app.services.title_page_generator import generate_title_page
-from app.services.draft_assembler import build_legacy_document
-from app.services.styles import *
-from app.schemas.document import ParsedDocument, Block, BlockType
+from app.services.title_page_generator import remove_existing_title_page
+from app.services.word_layout import ReportOptions, element, field, title_page
+from app.services.gost_layout import format_structure
 
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.DEBUG)
-
-if not logger.handlers:
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.DEBUG)
-    formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-    console_handler.setFormatter(formatter)
-    logger.addHandler(console_handler)
-
-def _paragraph_text(para: Any) -> str:
-    if isinstance(para, dict):
-        return str(para.get('text', '') or '')
-    return str(para or '')
 
 
-def _paragraph_index(para: Any, fallback: int) -> int:
-    if isinstance(para, dict):
-        value = para.get('index')
-        try:
-            return int(value)
-        except Exception:
-            return fallback
-    return fallback
+LABEL_NUMBER = r'\s+(?:[А-ЯA-Z]\.)?\d+(?:\.\d+)*\s*(?:[—–:-]|$)'
+TABLE_LABEL = re.compile('^Таблица' + LABEL_NUMBER, re.I)
+FIGURE_LABEL = re.compile('^Рисунок' + LABEL_NUMBER, re.I)
 
 
-def _image_paragraph_position(image: dict) -> int | None:
-    for key in ('insert_before_paragraph', 'paragraph_index', 'position'):
-        value = image.get(key)
-        if value is None:
+def _fit_table(table, width, labelled):
+    columns = list(table.columns)
+    widths = [col.width or 0 for col in columns]
+    if widths and min(widths) > 0 and sum(widths) > width:
+        scale = width / sum(widths)
+        for col, size in zip(columns, widths):
+            col.width = Emu(int(size * scale))
+        # Work on actual cells so merged spans and vertical continuations survive.
+        for row in table.rows:
+            start = row.grid_cols_before
+            for cell in row._tr.tc_lst:
+                end = start + cell.grid_span
+                cell.width = sum(col.width for col in columns[start:end])
+                start = end
+        preferred = table._tbl.tblPr.find(qn('w:tblW'))
+        if preferred is not None and preferred.get(qn('w:type')) == 'dxa':
+            preferred.set(qn('w:w'), str(Emu(width).twips))
+    if labelled and len(table.rows) > 1:
+        first = table.rows[0]
+        if len(first._tr.tc_lst) > 1:
+            props = first._tr.get_or_add_trPr()
+            if props.find(qn('w:tblHeader')) is None:
+                props.append(element('tblHeader'))
+    if labelled:
+        for node in table._tbl.xpath('./w:tr/w:tc/w:p'):
+            paragraph = Paragraph(node, table)
+            paragraph.paragraph_format.line_spacing = 1.0
+            paragraph.paragraph_format.space_after = Pt(0)
+            paragraph.paragraph_format.first_line_indent = Pt(0)
+            for run in paragraph.runs:
+                if run.text:
+                    run.font.name = settings.font_name
+                    run.font.size = Pt(12)
+
+
+def _format_body(doc):
+    for section in doc.sections:
+        if section.page_width is None or section.page_height is None or section.page_width <= section.page_height:
+            section.page_width, section.page_height = Mm(210), Mm(297)
+        for side in ('left', 'right', 'top', 'bottom'):
+            setattr(section, side + '_margin', Cm(getattr(settings, 'margin_' + side + '_cm')))
+        width = section.page_width - section.left_margin - section.right_margin
+        height = section.page_height - section.top_margin - section.bottom_margin
+        previous = ''
+        for block in section.iter_inner_content():
+            if isinstance(block, Table):
+                _fit_table(block, width, bool(TABLE_LABEL.match(previous)))
+                previous = ''
+                continue
+            previous = block.text.strip()
+            for inline in block._p.xpath('.//wp:inline[.//pic:pic]'):
+                shape = InlineShape(inline)
+                if shape.width and shape.height:
+                    scale = min(width / shape.width, (height - Cm(2)) / shape.height)
+                    if 0 < scale < 1:
+                        shape.width = Emu(int(shape.width * scale))
+                        shape.height = Emu(int(shape.height * scale))
+                if not previous:
+                    block.alignment = Align.CENTER
+                    block.paragraph_format.first_line_indent = Pt(0)
+                    block.paragraph_format.keep_with_next = True
+    for p in doc.paragraphs:
+        if not p.text.strip() or p._p.xpath('.//w:drawing|.//m:oMath|.//w:pPr/w:numPr'):
             continue
-        try:
-            return int(value)
-        except Exception:
+        style = p.style.name if p.style else ''
+        if style.startswith(('List', 'TOC', 'Code')):
             continue
+        heading = style.startswith('Heading') or style in ('Title', 'Subtitle')
+        table_label = TABLE_LABEL.match(p.text.strip())
+        figure_label = FIGURE_LABEL.match(p.text.strip())
+        special = heading or table_label or figure_label or style == 'Caption' or p.alignment in (Align.CENTER, Align.RIGHT)
+        fmt = p.paragraph_format
+        fmt.line_spacing = 1.0 if table_label or figure_label or style == 'Caption' else settings.line_spacing
+        fmt.first_line_indent = Cm(0 if special else settings.first_line_indent_cm)
+        if table_label or heading:
+            fmt.keep_with_next = True
+        if table_label:
+            fmt.alignment = Align.LEFT
+        elif figure_label or style == 'Heading 1':
+            fmt.alignment = Align.CENTER
+        if not special:
+            fmt.alignment = Align.JUSTIFY
+            fmt.space_before = fmt.space_after = Pt(0)
+        for run in p.runs:
+            if run.text:
+                run.font.name = settings.font_name
+                run.font.size = Pt(12 if table_label or figure_label else settings.font_size_pt)
+                run.font.color.rgb = RGBColor(0, 0, 0)
+
+
+def _prepend_cover(doc, data):
+    section = doc.sections[0]
+    section.different_first_page_header_footer = True
+    for index, part in enumerate(doc.sections):
+        numbering = part._sectPr.find(qn('w:pgNumType'))
+        if numbering is not None:
+            numbering.attrib.pop(qn('w:start'), None)
+            numbering.set(qn('w:fmt'), 'decimal')
+        footers = [part.footer]
+        if index and part.different_first_page_header_footer:
+            footers.append(part.first_page_footer)
+        if doc.settings.odd_and_even_pages_header_footer:
+            footers.append(part.even_page_footer)
+        for area in footers:
+            if index and area.is_linked_to_previous and area is footers[0]:
+                continue
+            if index and part.different_first_page_header_footer and area is footers[1]:
+                area.is_linked_to_previous = False
+            paragraphs = area.paragraphs
+            numbered = [p for p in paragraphs if any(re.match(r'\s*PAGE\b', code, re.I)
+                        for code in p._p.xpath('.//w:instrText/text()|.//w:fldSimple/@w:instr'))]
+            if not numbered:
+                footer = paragraphs[0] if not paragraphs[0].text and not paragraphs[0].runs else area.add_paragraph()
+                field(footer, 'PAGE', '1')
+                numbered = [footer]
+            for footer in numbered:
+                footer.alignment = Align.CENTER
+                footer.paragraph_format.first_line_indent = Pt(0)
+    body = doc.element.body
+    original = set(body)
+    first = body[0]
+    title = DraftTitlePage.model_validate({k: str(v or '') for k, v in data.items()})
+    title_page(doc, title, ReportOptions(titlePage=True))
+    # Move only the newly added cover paragraphs, even if the body starts with a table.
+    for node in list(body):
+        if node not in original and node.tag == qn('w:p'):
+            first.addprevious(node)
+
+
+def _append_images(doc, images):
+    number = len(doc.inline_shapes)
+    for item in images:
+        stream = BytesIO(b64decode(item['data_base64'], validate=True))
+        with Image.open(stream, formats=('JPEG', 'PNG')) as image:
+            width, height = image.size
+            image.verify()
+        stream.seek(0)
+        p = doc.add_paragraph()
+        p.alignment = Align.CENTER
+        p.paragraph_format.keep_with_next = True
+        p.paragraph_format.first_line_indent = Pt(0)
+        p.add_run().add_picture(stream, width=Cm(min(12, 19 * width / height)))
+        number += 1
+        label = re.sub(r'^Рисунок\s*\d*\s*[-—–:]?\s*', '', item.get('caption') or '', flags=re.I)
+        caption = doc.add_paragraph(f'Рисунок {number}' + (' — ' + label if label else ''))
+        caption.alignment = Align.CENTER
+        caption.paragraph_format.first_line_indent = Pt(0)
+
+
+def assemble_full_document(project_id, ml_response, title_page_data, output_filename=None):
+    folder = ensure_project_dir(project_id)
+    source = folder / f'{project_id}.docx'
+    final = folder / (output_filename or f'{project_id}_final.docx')
+    if not source.is_file():
+        return {'status': 'failed', 'error': 'Исходный DOCX не найден.'}
+    doc = Document(source)
+    remove_existing_title_page(doc)
+    additions = ml_response.get('uploaded_images') or []
+    _append_images(doc, additions)
+    _format_body(doc)
+    format_structure(doc, upload=True, indent=settings.first_line_indent_cm)
+    _prepend_cover(doc, title_page_data)
+    with TemporaryDirectory(dir=folder) as temp:
+        staging = Path(temp) / 'report.docx'
+        doc.save(staging)
+        staging.replace(final)
+    save_json(folder / 'merged_structure.json', {
+        'paragraphs_count': len(doc.paragraphs), 'tables_count': len(doc.tables),
+        'images_count': len(doc.inline_shapes), 'added_images': len(additions),
+        'missing_sections': ml_response.get('missing_sections', []),
+    })
+    return {'status': 'completed', 'output_path': str(final), 'project_id': project_id}
+
+
+def _office():
+    for name in ('soffice.com', 'soffice', 'libreoffice'):
+        if path := shutil.which(name):
+            return path
+    for root in ('C:/Program Files', 'C:/Program Files (x86)'):
+        for name in ('soffice.com', 'soffice.exe'):
+            path = Path(root) / 'LibreOffice/program' / name
+            if path.is_file():
+                return str(path)
     return None
 
 
-def _is_user_image(image: dict) -> bool:
-    return str(image.get('source') or '').lower() == 'user_uploaded_image'
-
-
-def apply_ml_changes_to_structure(
-    original_structure: Dict[str, Any],
-    ml_response: Dict[str, Any]
-) -> Dict[str, Any]:
-    logger.info("=" * 50)
-    logger.info("Applying ML changes to structure")
-
-    result = {
-        'paragraphs': original_structure.get('paragraphs', []),
-        'tables': original_structure.get('tables', []),
-        'images': original_structure.get('images', []),
-        'content_blocks': original_structure.get('content_blocks', []),
-    }
-
-    # Обогащаем картинки из DOCX данными ML: caption/type/insert/ocr_text.
-    ml_images = ml_response.get('images') or []
-    if ml_images:
-        logger.info(f"Found ML images: {len(ml_images)}")
-        by_id = {
-            item.get('image_id') or item.get('id'): item
-            for item in ml_images
-            if item.get('image_id') or item.get('id')
-        }
-        merged_images = []
-        for original_img in result['images']:
-            image_id = original_img.get('id') or original_img.get('image_id')
-            ml_img = by_id.get(image_id, {})
-            merged = {
-                **original_img,
-                **ml_img,
-                'local_path': original_img.get('local_path') or original_img.get('path'),
-                'source': original_img.get('source') or ml_img.get('source') or 'original_docx_image',
-            }
-            merged_images.append(merged)
-        result['images'] = merged_images
-
-    # Добавляем пользовательские картинки из Backend №1.
-    # Они физически лежат в storage основного backend, поэтому вставлять их нужно по URL.
-    uploaded_images = ml_response.get('uploaded_images') or []
-    if uploaded_images:
-        logger.info(f"Found uploaded_images: {len(uploaded_images)}")
-        normalized_uploaded = []
-        for idx, img in enumerate(uploaded_images, start=1):
-            if not isinstance(img, dict):
-                continue
-
-            image_id = img.get('image_id') or img.get('id') or f'user_image_{idx}'
-            normalized_uploaded.append({
-                **img,
-                'id': image_id,
-                'image_id': image_id,
-                'source': 'user_uploaded_image',
-                'insert_strategy': img.get('insert_strategy') or 'after_practice',
-                # local_path для user image не используем приоритетно: он относится к Backend №1, а не к Doc Service.
-                'caption': img.get('caption') or img.get('generated_caption') or '',
-            })
-        result['images'].extend(normalized_uploaded)
-
-    original_sections = extract_sections_from_paragraphs(result['paragraphs'])
-    generated_sections = []
-
-    if 'generated_sections' in ml_response:
-        generated_sections = ml_response['generated_sections']
-        logger.info(f"Found 'generated_sections' at root: {len(generated_sections)} sections")
-    elif 'report' in ml_response and 'generated_sections' in ml_response['report']:
-        generated_sections = ml_response['report']['generated_sections']
-        logger.info(f"Found 'generated_sections' in 'report': {len(generated_sections)} sections")
-    else:
-        logger.warning("No 'generated_sections' found in ml_response")
-
-    ml_sections_keys = set()
-    for section in generated_sections:
-        section_key = section.get('section')
-        section_text = section.get('text', '')
-        section_title = section.get('title', '')
-
-        logger.debug(f"Processing section: {section_key}")
-        logger.debug(f"  Title: {section_title[:50]}...")
-        logger.debug(f"  Text length: {len(section_text)} chars")
-
-        if section_key:
-            result[section_key] = {
-                'type': 'section',
-                'title': section_title or SECTION_TITLES.get(section_key, section_key),
-                'content': section_text,
-                'source': 'ml'
-            }
-            ml_sections_keys.add(section_key)
-            logger.info(f"ML replaced section: {section_key}")
-
-    for section_key in SECTION_ORDER:
-        if section_key not in ml_sections_keys:
-            original_content = original_sections.get(section_key, '')
-            if original_content:
-                result[section_key] = {
-                    'type': 'section',
-                    'title': SECTION_TITLES.get(section_key, section_key),
-                    'content': original_content,
-                    'source': 'original'
-                }
-                logger.info(f"Kept original section: {section_key} ({len(original_content)} chars)")
-            else:
-                logger.debug(f"No original content for section: {section_key}")
-
-    bibliography = []
-    if 'bibliography' in ml_response:
-        bibliography = ml_response['bibliography']
-        logger.info(f"Found 'bibliography' at root: {len(bibliography)} items")
-    elif 'report' in ml_response and 'bibliography' in ml_response['report']:
-        bibliography = ml_response['report']['bibliography']
-        logger.info(f"Found 'bibliography' in 'report': {len(bibliography)} items")
-
-    if bibliography:
-        result['bibliography'] = bibliography
-        for i, ref in enumerate(bibliography):
-            logger.debug(f"  Bibliography {i + 1}: {str(ref)[:50]}...")
-
-    logger.info(f"Final result keys: {list(result.keys())}")
-    logger.info("=" * 50)
-    return result
-
-
-def extract_sections_from_paragraphs(paragraphs: list) -> Dict[str, str]:
-    sections = {key: '' for key in SECTION_ORDER}
-    current_section = None
-
-    for pos, para in enumerate(paragraphs):
-        text = _paragraph_text(para)
-        if not text.strip():
-            continue
-
-        if _is_section_header(text):
-            detected = _detect_section(text)
-            if detected:
-                current_section = detected
-                logger.debug(f"Section header detected: '{text[:50]}...' -> {current_section}")
-            continue
-
-        if current_section and text.strip():
-            sections[current_section] += ('\n' if sections[current_section] else '') + text
-
-    for key, value in sections.items():
-        logger.debug(f"Section '{key}': {len(value)} chars" if value else f"Section '{key}': empty")
-    return sections
-
-
-
-
-
-
-def _prepare_images_by_section(structure: Dict[str, Any], section_ranges: dict[str, list[int]]) -> dict[str, list[dict]]:
-    images_by_section: dict[str, list[dict]] = {key: [] for key in SECTION_ORDER}
-
-    for image in structure.get('images', []) or []:
-        if not isinstance(image, dict):
-            continue
-
-        section_key = _detect_image_section(image, section_ranges)
-        image['_resolved_section'] = section_key
-        images_by_section.setdefault(section_key, []).append(image)
-
-    for section_key, images in images_by_section.items():
-        images.sort(key=lambda item: (_image_paragraph_position(item) is None, _image_paragraph_position(item) or 10**9))
-        if images:
-            logger.info(f"Images assigned to section '{section_key}': {len(images)}")
-
-    return images_by_section
-
-
-def _download_image_to_temp(url: str) -> str | None:
-    """
-    Скачивает внешнюю картинку во временный файл.
-    Нужно для user_uploaded_image, потому что они физически лежат в Backend №1,
-    а итоговый DOCX собирает Doc Service.
-    """
-    try:
-        logger.info(f"Downloading external image for DOCX insert: {url}")
-
-        response = requests.get(
-            url,
-            timeout=(5, 30),
-            headers={"User-Agent": "DocService/1.0"},
-        )
-
-        logger.info(f"External image download status={response.status_code}")
-        response.raise_for_status()
-
-        content_type = response.headers.get('content-type', '').lower()
-        suffix = '.png'
-        if 'jpeg' in content_type or 'jpg' in content_type:
-            suffix = '.jpg'
-        elif 'webp' in content_type:
-            suffix = '.webp'
-        elif 'gif' in content_type:
-            suffix = '.gif'
-        elif 'png' in content_type:
-            suffix = '.png'
-
-        tmp = NamedTemporaryFile(delete=False, suffix=suffix, prefix='doc_service_external_image_')
-        with tmp:
-            tmp.write(response.content)
-
-        logger.info(f"External image saved to temp file: {tmp.name}")
-        return tmp.name
-
-    except Exception as exc:
-        logger.warning(f"Could not download image from URL: {url}; error={exc}")
-        return None
-
-
-def _pick_raw_image_path(image: dict) -> str:
-    """
-    Для картинок из DOCX сначала используем local_path, потому что они лежат у Doc Service.
-    Для картинок пользователя сначала используем URL path, потому что они лежат у Backend №1.
-    """
-    if _is_user_image(image):
-        return str(image.get('path') or image.get('url') or image.get('local_path') or '')
-
-    return str(image.get('local_path') or image.get('path') or image.get('url') or '')
-
-
-def _resolve_image_for_docx(image: dict) -> tuple[Path | None, str | None]:
-    raw_path = _pick_raw_image_path(image)
-
-    if not raw_path:
-        return None, None
-
-    if raw_path.startswith('http://') or raw_path.startswith('https://'):
-        downloaded = _download_image_to_temp(raw_path)
-        if downloaded:
-            return Path(downloaded), downloaded
-        return None, None
-
-    path = Path(raw_path.replace('\\', '/'))
-
-    if path.exists():
-        return path, None
-
-    logger.warning(f"Image file not found, skipping: {path}")
-    return None, None
-
-
-def _clean_caption_text(text: str) -> str:
-    text = str(text or '').strip()
-    if not text:
-        return ''
-
-    bad_fragments = [
-        'image', '.png', '.jpg', '.jpeg', '.webp', '.gif',
-        'иллюстрация к отчёту', 'пользовательское изображение',
-        'screenshot', 'снимок экрана', 'unknown', 'none',
-    ]
-
-    lower = text.lower()
-    if any(fragment in lower for fragment in bad_fragments):
-        return ''
-
-    if lower.startswith('рисунок'):
-        parts = text.split('—', 1)
-        if len(parts) == 2 and parts[1].strip():
-            return parts[1].strip()
-        return ''
-
-    return text
-
-
-def _caption_from_ocr(image: dict) -> str:
-    ocr = str(image.get('ocr_text') or image.get('text') or '').lower()
-
-    if not ocr:
-        return ''
-
-    if 'bubble_sort' in ocr or 'пузыр' in ocr:
-        return 'Фрагмент программной реализации пузырьковой сортировки'
-
-    if 'python' in ocr and ('sort' in ocr or 'сорт' in ocr):
-        return 'Фрагмент программного кода для сравнения алгоритмов сортировки'
-
-    if 'o(n log n)' in ocr or 'n log n' in ocr:
-        return 'Сравнение алгоритмов по асимптотической сложности'
-
-    if 'o(n2)' in ocr or 'o(n^2)' in ocr or 'o(n²)' in ocr or 'квадрат' in ocr:
-        return 'Пример квадратичной временной сложности алгоритма'
-
-    if 'figure' in ocr or 'график' in ocr or 'время' in ocr and 'n' in ocr:
-        return 'График зависимости времени выполнения от размера входных данных'
-
-    if 'класс' in ocr and 'название' in ocr:
-        return 'Классификация основных классов асимптотической сложности'
-
-    return ''
-
-
-def _human_caption_by_type(image: dict, index: int) -> str:
-    """
-    Нормальная индивидуальная подпись без имени файла.
-    Приоритет: caption от ML -> OCR keywords -> тип изображения -> source.
-    """
-    source = str(image.get('source') or '').lower()
-    img_type = str(
-        image.get('type')
-        or image.get('image_type')
-        or image.get('classification')
-        or ''
-    ).lower()
-
-    raw_caption = _clean_caption_text(
-        image.get('caption')
-        or image.get('generated_caption')
-        or image.get('description')
-        or ''
-    )
-
-    if raw_caption:
-        return f"Рисунок {index} — {raw_caption}"
-
-    ocr_caption = _caption_from_ocr(image)
-    if ocr_caption:
-        return f"Рисунок {index} — {ocr_caption}"
-
-    if source == 'user_uploaded_image':
-        return f"Рисунок {index} — Дополнительный материал, загруженный пользователем"
-
-    if 'graph' in img_type or 'chart' in img_type or 'граф' in img_type:
-        return f"Рисунок {index} — График зависимости времени выполнения от размера входных данных"
-
-    if 'table' in img_type or 'табл' in img_type:
-        return f"Рисунок {index} — Таблица результатов анализа алгоритмов"
-
-    if 'scheme' in img_type or 'diagram' in img_type or 'схем' in img_type:
-        return f"Рисунок {index} — Схема выполнения алгоритма"
-
-    if 'formula' in img_type or 'формул' in img_type:
-        return f"Рисунок {index} — Формулы асимптотической оценки сложности"
-
-    if 'code' in img_type or 'screenshot' in img_type or 'скрин' in img_type:
-        return f"Рисунок {index} — Фрагмент программной реализации"
-
-    # Подписи по порядку для типовой лабораторной по асимптотике.
-    default_by_position = {
-        1: 'Классификация основных классов асимптотической сложности',
-        2: 'Результат выполнения задания по классификации сложности',
-        3: 'Фрагмент программной реализации расчёта сложности циклов',
-        4: 'Пример записи асимптотических оценок',
-        5: 'Программная реализация эксперимента с пузырьковой сортировкой',
-        6: 'График зависимости времени выполнения от размера входных данных',
-        7: 'Фрагмент кода сравнения пузырьковой и встроенной сортировки',
-        8: 'График сравнения времени выполнения алгоритмов сортировки',
-        9: 'Дополнительные вычисления асимптотических оценок',
-    }
-    if index in default_by_position:
-        return f"Рисунок {index} — {default_by_position[index]}"
-
-    return f"Рисунок {index} — Материал к выполнению лабораторной работы"
-
-
-def _insert_single_image(doc: Document, image: dict, image_number: int, temp_files: list[str]) -> bool:
-    path, temp_file = _resolve_image_for_docx(image)
-
-    if temp_file:
-        temp_files.append(temp_file)
-
-    if not path or not path.exists():
-        logger.warning(f"Image {image_number} cannot be resolved, skipping")
+def valid_pdf(path: Path) -> bool:
+    if not path.is_file():
         return False
-
-    try:
-        paragraph = doc.add_paragraph()
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-        run = paragraph.add_run()
-        run.add_picture(str(path), width=Cm(12))
-
-        caption_text = _human_caption_by_type(image, image_number)
-
-        caption = doc.add_paragraph()
-        caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        caption_run = caption.add_run(caption_text)
-        caption_run.italic = True
-
-        logger.info(f"Added image {image_number}: {path}")
-        logger.info(f"Image {image_number} caption: {caption_text}")
-        return True
-
-    except Exception as exc:
-        logger.error(f"Failed to add image {image_number}: {path}; error={exc}")
-        return False
-
-
-def _insert_images_for_slot(
-    doc: Document,
-    images: list[dict],
-    image_counter: int,
-    temp_files: list[str],
-    section_key: str,
-    slot: int,
-) -> int:
-    for image in images:
-        logger.info(
-            f"Placing image #{image_counter} in section '{section_key}', slot={slot}, "
-            f"source={image.get('source')}, insert_before_paragraph={image.get('insert_before_paragraph')}"
-        )
-        if _insert_single_image(doc, image, image_counter, temp_files):
-            image_counter += 1
-    return image_counter
-
-
-def _build_document_from_parsed(parsed: ParsedDocument, output_path: str) -> None:
-    render_document(parsed, output_path, title_page_marker_skip=False)
-
-
-def assemble_full_document(
-    project_id: str,
-    ml_response: Dict[str, Any],
-    title_page_data: Dict[str, Any],
-    output_filename: str = None
-) -> Dict[str, Any]:
-    logger.info("=" * 50)
-    logger.info(f"Starting full document assembly for project: {project_id}")
-
-    project_dir = ensure_project_dir(project_id)
-    extracted_path = project_dir / 'parsed.json'
-    if not extracted_path.exists():
-        error_msg = f'Extracted data not found for project {project_id} at {extracted_path}'
-        logger.error(error_msg)
-        return {'status': 'failed', 'error': error_msg}
-
-    logger.debug(f"Loading extracted structure from: {extracted_path}")
-    with open(extracted_path, 'r', encoding='utf-8') as f:
-        original_structure = json.load(f)
-
-    logger.debug(
-        f"Original structure has {len(original_structure.get('paragraphs', []))} paragraphs, "
-        f"{len(original_structure.get('images', []))} images"
-    )
-
-    merged_structure = apply_ml_changes_to_structure(original_structure, ml_response)
-
-    merged_path = project_dir / 'merged_structure.json'
-    save_json(merged_path, merged_structure)
-    logger.debug(f"Merged structure saved to: {merged_path}")
-
-    if output_filename:
-        if output_filename.endswith('.docx'):
-            temp_docx = project_dir / output_filename.replace('_final.docx', '_temp.docx')
-            gost_docx = project_dir / output_filename.replace('_final.docx', '_gost.docx')
-            final_docx = project_dir / output_filename
-        else:
-            temp_docx = project_dir / f'{output_filename}_temp.docx'
-            gost_docx = project_dir / f'{output_filename}_gost.docx'
-            final_docx = project_dir / f'{output_filename}.docx'
-    else:
-        temp_docx = project_dir / f'{project_id}_temp.docx'
-        gost_docx = project_dir / f'{project_id}_gost.docx'
-        final_docx = project_dir / f'{project_id}_final.docx'
-
-    logger.debug(f"Temp file: {temp_docx}")
-    logger.debug(f"GOST file: {gost_docx}")
-    logger.debug(f"Final file: {final_docx}")
-
-    logger.info('Building temporary document...')
-    build_legacy_document(merged_structure, str(temp_docx))
-    if not temp_docx.exists():
-        return {'status': 'failed', 'error': f'Temp file not created: {temp_docx}'}
-    logger.info(f"Temp file created: {temp_docx.stat().st_size} bytes")
-
-    logger.info('Applying GOST formatting...')
-    apply_gost_formatting(str(temp_docx), str(gost_docx))
-    if not gost_docx.exists():
-        return {'status': 'failed', 'error': f'GOST file not created: {gost_docx}'}
-    logger.info(f"GOST file created: {gost_docx.stat().st_size} bytes")
-
-    logger.info('Adding title page...')
-    generate_title_page(
-        input_path=str(gost_docx),
-        output_path=str(final_docx),
-        department=title_page_data.get('department', ''),
-        discipline=title_page_data.get('discipline', ''),
-        lab_number=title_page_data.get('lab_number', ''),
-        lab_title=title_page_data.get('lab_title', ''),
-        student_name=title_page_data.get('student_name', ''),
-        student_group=title_page_data.get('student_group', ''),
-        reviewer_name=title_page_data.get('reviewer_name', ''),
-    )
-
-    if not final_docx.exists():
-        return {'status': 'failed', 'error': f'Final file not created: {final_docx}'}
-
-    logger.info(f"Final file created: {final_docx.stat().st_size} bytes")
-    temp_docx.unlink(missing_ok=True)
-    gost_docx.unlink(missing_ok=True)
-    logger.debug('Temporary files cleaned up')
-    logger.info(f"Assembly completed successfully for project {project_id}")
-    logger.info("=" * 50)
-    return {'status': 'completed', 'output_path': str(final_docx), 'project_id': project_id}
+    with path.open('rb') as stream:
+        if stream.read(5) != b'%PDF-':
+            return False
+        stream.seek(max(0, path.stat().st_size - 1024))
+        return b'%%EOF' in stream.read()
 
 
 def convert_docx_to_pdf(docx_path: str, pdf_path: str) -> bool:
-    """
-    Конвертация DOCX в PDF.
-    Сначала пытаемся через LibreOffice, затем fallback на docx2pdf/Word COM.
-    """
-    docx_path_obj = Path(docx_path).resolve()
-    pdf_path_obj = Path(pdf_path).resolve()
-    output_dir = pdf_path_obj.parent
-
-    soffice_path = shutil.which('soffice')
-    if not soffice_path:
-        for possible in [
-            r'C:\Program Files\LibreOffice\program\soffice.exe',
-            r'C:\Program Files (x86)\LibreOffice\program\soffice.exe',
-        ]:
-            if Path(possible).exists():
-                soffice_path = possible
-                break
-
-    if soffice_path:
-        try:
-            logger.info(f"Converting DOCX to PDF with LibreOffice: {docx_path_obj} -> {pdf_path_obj}")
-            command = [
-                soffice_path,
-                '--headless',
-                '--convert-to',
-                'pdf',
-                '--outdir',
-                str(output_dir),
-                str(docx_path_obj),
-            ]
-            logger.info(f"LibreOffice command: {' '.join(command)}")
-            result = subprocess.run(
-                command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=120,
-            )
-            logger.info(f"LibreOffice stdout: {result.stdout}")
-            logger.info(f"LibreOffice stderr: {result.stderr}")
-            logger.info(f"LibreOffice return code: {result.returncode}")
-
-            generated_pdf = output_dir / f'{docx_path_obj.stem}.pdf'
-            if generated_pdf.exists():
-                if generated_pdf != pdf_path_obj:
-                    generated_pdf.replace(pdf_path_obj)
-                logger.info(f"PDF created successfully: {pdf_path_obj} ({pdf_path_obj.stat().st_size} bytes)")
-                return True
-        except Exception as exc:
-            logger.error(f"LibreOffice PDF conversion failed: {exc}")
-
+    source, destination = Path(docx_path).resolve(), Path(pdf_path).resolve()
+    # A per-job profile avoids sharing a GUI session or another conversion's lock.
     try:
-        logger.info(f"Converting DOCX to PDF with docx2pdf fallback: {docx_path} -> {pdf_path}")
-        docx_to_pdf(docx_path, pdf_path)
-        if Path(pdf_path).exists():
-            logger.info(f"PDF created successfully: {pdf_path} ({Path(pdf_path).stat().st_size} bytes)")
+        with TemporaryDirectory(dir=destination.parent) as output, TemporaryDirectory() as profile:
+            if office := _office():
+                result = subprocess.run([
+                    office, '-env:UserInstallation=' + Path(profile).resolve().as_uri(),
+                    '--headless', '--norestore', '--convert-to', 'pdf:writer_pdf_Export',
+                    '--outdir', output, str(source),
+                ], capture_output=True, timeout=120)
+                if result.returncode:
+                    logger.error('LibreOffice exited with code %s', result.returncode)
+                    return False
+            else:
+                from docx2pdf import convert
+                convert(str(source), str(Path(output) / (source.stem + '.pdf')))
+            generated = Path(output) / (source.stem + '.pdf')
+            if not valid_pdf(generated):
+                return False
+            generated.replace(destination)
             return True
-        logger.error(f"PDF file not created: {pdf_path}")
-        return False
-    except Exception as e:
-        logger.error(f"Failed to convert DOCX to PDF: {str(e)}")
+    except Exception:
+        logger.exception('PDF conversion failed')
         return False

@@ -301,9 +301,11 @@ export async function processProject(
   projectId: string,
   userId: string,
   payload: ProcessPayload,
+  reviewSelection?: string,
 ): Promise<ProjectProcessResponse> {
   const fd = new FormData();
   fd.append('user_id', userId);
+  if (reviewSelection) fd.append('review_selection', reviewSelection);
   fd.append('faculty', payload.faculty);
   fd.append('department', payload.department);
   fd.append('student_group', payload.student_group);

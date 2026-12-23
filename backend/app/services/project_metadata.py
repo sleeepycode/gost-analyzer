@@ -133,8 +133,7 @@ def append_image(meta: dict[str, Any], image_name: str) -> None:
 
 def set_outputs(meta: dict[str, Any], *, docx_path: str, pdf_path: str | None = None) -> None:
     meta["output_file"] = docx_path
-    if pdf_path:
-        meta["output_pdf"] = pdf_path
+    meta["output_pdf"] = pdf_path
 
 
 def add_error(meta: dict[str, Any], message: str) -> None:

@@ -22,7 +22,7 @@ export function ProjectHistoryPanel() {
             </li>
           ))}
         </ul>}
-      <NavLink className="block border-t border-line px-2 pt-2 font-medium text-brand" to="/">Все проекты</NavLink>
+      <NavLink className="block border-t border-line px-2 pt-2 font-medium text-brand" to="/history">Все отчёты</NavLink>
     </nav>
   );
 }

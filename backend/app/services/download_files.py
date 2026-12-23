@@ -28,7 +28,7 @@ def _media_for_format(fmt: str) -> tuple[str, str]:
 
 def task_output_flags(task: DocumentTask) -> dict[str, bool]:
     paths = (task.payload or {}).get('output_paths') or {}
-    pdf = paths.get('pdf') or task.output_path
+    pdf = paths.get('pdf', task.output_path)
     docx = paths.get('docx')
     pdf_ok = bool(pdf and Path(pdf).is_file())
     docx_ok = bool(docx and Path(docx).is_file())
@@ -42,7 +42,9 @@ def task_output_flags(task: DocumentTask) -> dict[str, bool]:
 def resolve_task_output(task: DocumentTask, fmt: str) -> tuple[Path, str, str]:
     media_type, ext = _media_for_format(fmt)
     paths = (task.payload or {}).get('output_paths') or {}
-    candidate = paths.get(fmt) or (task.output_path if fmt == 'pdf' and task.output_path else None)
+    if fmt in paths and not paths[fmt]:
+        raise HTTPException(404, detail=f'Формат {fmt.upper()} для этой версии недоступен.')
+    candidate = paths.get(fmt, task.output_path if fmt == 'pdf' else None)
     if not candidate:
         candidate = str(Path(settings.output_dir) / f'{task.id}.{ext}')
     path = Path(candidate)
@@ -58,15 +60,6 @@ def resolve_project_output(
 ) -> tuple[Path, str, str]:
     media_type, ext = _media_for_format(fmt)
     project_output_dir = Path(settings.projects_dir) / project_id / 'output'
-    files = sorted(
-        project_output_dir.glob(f'*.{ext}'),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    if files:
-        path = files[0]
-        return path, media_type, f'{project_id}_result.{ext}'
-
     stmt = (
         select(DocumentTask)
         .where(DocumentTask.project_id == project_id)
@@ -75,6 +68,13 @@ def resolve_project_output(
         .limit(1)
     )
     task = db.execute(stmt).scalars().first()
-    if not task:
-        raise HTTPException(status_code=404, detail='Готовый файл проекта не найден.')
-    return resolve_task_output(task, fmt)
+    if task:
+        # Never return a PDF from an older revision when the latest only has DOCX.
+        candidate = project_output_dir / f'{task.id}.{ext}'
+        if candidate.is_file():
+            return candidate, media_type, f'{project_id}_result.{ext}'
+        return resolve_task_output(task, fmt)
+    files = list(project_output_dir.glob(f'*.{ext}'))
+    if files:
+        return max(files, key=lambda p: p.stat().st_mtime), media_type, f'{project_id}_result.{ext}'
+    raise HTTPException(status_code=404, detail='Готовый файл проекта не найден.')

@@ -69,3 +69,29 @@ def test_profile_requires_authentication(profile_client):
 def test_bad_input_is_rejected(profile_client, invalid):
     client, _ = profile_client
     assert client.patch(URL, headers=auth("anna"), json=invalid).status_code == 422
+
+
+def test_avatar_upload_replace_and_clear(profile_client, tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    client, _ = profile_client
+    image = BytesIO()
+    Image.new("RGB", (800, 400), "red").save(image, "PNG")
+    files = {"file": ("sample.png", image.getvalue(), "image/png")}
+    headers = auth("anna")
+    assert client.post("/users/me/avatar", files=files).status_code == 401
+    assert client.post("/users/me/avatar", headers=headers, files={"file": ("x.png", b"bad")}).status_code == 422
+    first = client.post("/users/me/avatar", headers=headers, files=files).json()["avatar_url"]
+    path = tmp_path / first.removeprefix("/storage/")
+    with Image.open(path) as stored:
+        assert stored.size == (512, 256)
+    assert client.get(URL, headers=auth("ivan")).json()["avatar_url"] is None
+    assert client.patch(URL, headers=auth("ivan"), json={"avatar_url": first}).status_code == 422
+    second = client.post("/users/me/avatar", headers=headers, files=files).json()["avatar_url"]
+    assert second != first and not path.exists()
+    assert client.get(URL, headers=headers).json()["avatar_url"] == second
+    assert client.patch(URL, headers=headers, json={"avatar_url": None}).json()["avatar_url"] is None
+    assert not list((tmp_path / "avatars").iterdir())

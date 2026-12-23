@@ -5,16 +5,16 @@
   height: calc(100dvh - 9rem);
   min-height: 32rem;
   margin: -1rem;
-  background: white;
+  @apply bg-surface;
   overflow: hidden;
   border-radius: 1rem;
   box-shadow: 0 4px 24px #35245d12;
 }
 .report-tools {
-  @apply flex flex-wrap items-center gap-1 border-b bg-white px-3 py-1 text-sm text-zinc-600;
+  @apply flex flex-wrap items-center gap-1 border-b border-line bg-surface px-3 py-1 text-sm text-zinc-600;
 }
 .report-tools select {
-  @apply max-w-44 truncate rounded-lg border border-zinc-200 bg-white p-2;
+  @apply max-w-44 truncate rounded-lg border border-zinc-200 bg-surface p-2;
 }
 .report-tools button, .report-side button {
   @apply rounded-lg px-3 py-2 hover:bg-violet-50 hover:text-brand-dark disabled:opacity-40;
@@ -26,10 +26,10 @@
   display: flex;
   flex: 1;
   min-height: 0;
-  background: #eeeff4;
+  @apply bg-desk;
 }
 .report-side {
-  @apply w-56 shrink-0 overflow-auto bg-white p-3 text-sm text-zinc-700;
+  @apply w-56 shrink-0 overflow-auto bg-surface p-3 text-sm text-zinc-700;
 }
 .report-side h2 {
   @apply mb-3 px-2 pt-2 text-xs font-bold uppercase tracking-wider text-zinc-500;
@@ -158,20 +158,27 @@
 }
 /* The mirror sets the height without measuring the textarea on every keystroke. */
 .section-heading { display: grid; break-inside: avoid; }
-.page-flow[data-numbered=true] section {
+.page-flow > section + section, .page-flow .report-sources { break-before: column; }
+.page-flow section[data-structural=true] .section-heading,
+.page-flow section[data-structural=true] .section-heading textarea { text-transform: uppercase; }
+.page-flow section[data-structural=false] .section-heading, .page-flow .tiptap :is(h1, h2, h3) {
+  text-align: left;
+  padding-left: var(--report-indent, 1.25cm);
+}
+.page-flow[data-numbered=true] section[data-structural=false] {
   counter-increment: chapter;
   counter-reset: subsection;
 }
-.page-flow[data-numbered=true] .section-heading {
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading {
   width: fit-content;
   max-width: 100%;
-  margin-inline: auto;
+  margin-inline: 0;
   grid-template-columns: auto minmax(0, 1fr);
   column-gap: .5em;
 }
-.page-flow[data-numbered=true] .section-heading textarea,
-.page-flow[data-numbered=true] .section-heading::before { grid-column: 2; }
-.page-flow[data-numbered=true] .tiptap > :is(h1, h2, h3, h4, h5, h6)::before {
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading textarea,
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading::before { grid-column: 2; }
+.page-flow[data-numbered=true] section[data-structural=false] .tiptap > :is(h1, h2, h3, h4, h5, h6)::before {
   counter-increment: subsection;
   content: counter(chapter) "." counter(subsection) " ";
 }
@@ -190,7 +197,7 @@
   background: transparent;
   text-align: inherit;
 }
-.page-flow[data-numbered=true] .section-heading textarea { width: 0; min-width: 100%; }
+.page-flow[data-numbered=true] section[data-structural=false] .section-heading textarea { width: 0; min-width: 100%; }
 .section-heading textarea:focus { outline: 1px solid #e9d5ff; }
 .page-flow .tiptap .tableWrapper { overflow: visible; }
 .page-flow .tiptap tr, .page-flow .tiptap figure { break-inside: avoid; }
@@ -248,11 +255,33 @@
 .report-side .outline-heading {
   margin-left: .9rem;
   width: calc(100% - .9rem);
-  border-left: 1px solid #ddd6fe;
+  @apply border-l border-violet-200;
   border-radius: 0 .4rem .4rem 0;
   font-size: .8rem;
-  color: #52525b;
+  @apply text-zinc-600;
 }
 .outline-entry ~ .outline-empty { display: none; }
 .report-equation { display: inline-block; cursor: pointer; max-width: 100%; vertical-align: middle; overflow: auto; }
 .report-equation.ProseMirror-selectednode { outline: 2px solid #7953c8; background: #f5f3ff; }
+
+.report-workspace { @apply border border-line; }
+.editor-header {
+  @apply flex flex-wrap items-center gap-2 border-b border-line px-4 py-3;
+  background: linear-gradient(110deg, rgb(var(--tint)), rgb(var(--surface)) 75%);
+}
+.editor-header .editor-mark { @apply bg-brand text-white; }
+.editor-save-status { @apply mr-2; }
+.report-side { @apply border-line; }
+nav.report-side { @apply border-r; }
+aside.report-side { @apply border-l; }
+.report-side :is(input:not([type=checkbox]), select, textarea) { @apply rounded-lg border-line bg-canvas; }
+.report-side fieldset, .report-side button { @apply border-line; }
+.report-tools button, .report-side button { @apply transition-colors; }
+.report-tools select { @apply border-line bg-canvas; }
+.report-canvas { background-image: radial-gradient(rgb(var(--line)) 1px, transparent 1px); background-size: 18px 18px; }
+@media (max-width: 680px) {
+  .editor-header { @apply px-3 py-2; }
+  .editor-header input { flex-basis: calc(100% - 3rem); }
+  .editor-save-status { flex: 1; margin: 0; }
+  .editor-header button { padding-inline: .75rem; }
+}

@@ -1,3 +1,6 @@
+import { ContentReview } from './ContentReview';
+import { applyReview } from '@/lib/applyReview';
+import { SectionIcon } from './SectionHeader';
 import { ReferenceContext, SourcePanel, targets } from './ReportReferences';
 import { useCallback, useRef, useState } from 'react';
 import type { Editor, JSONContent } from '@tiptap/react';
@@ -32,6 +35,7 @@ const labels: Record<keyof DraftTitlePage, string> = {
 };
 
 export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, error, onSave, conflict, recovered, warning, prepareExport }: ReportEditorProps) {
+  const [reviewEpoch, setReviewEpoch] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
 
@@ -52,10 +56,24 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
   const links = targets(draft, rich);
   const captions = settings.captionNumbering === true;
   const numbered = settings.sectionNumbering === true;
+  let chapter = 0;
+  const chapterNumbers = sections.map(({ title }) => {
+    const name = title.trim().replace(/^\d+(?:\.\d+)*\.?\s+/, '').replace(/\.$/, '');
+    return /^(список исполнителей|реферат|содержание|термины и определения|перечень сокращений и обозначений|введение|заключение|список использованных источников|список литературы|список источников|приложение(?:\s+[а-яa-z0-9])?)$/i.test(name)
+      ? 0 : ++chapter;
+  });
   const cover = settings.titlePage === true;
   const typography = reportStyle(settings);
   const workType = Object.entries(workTypes).find(([key]) => key === settings.workType)?.[1];
   const margins = readMargins(settings.pageMargins);
+  const layoutIssues = [
+    (margins.top !== 20 || margins.bottom !== 20 || margins.left !== 30 || margins.right !== 15) && 'поля',
+    Number(settings.fontSizePt ?? 14) < 12 && 'кегль меньше 12 пт',
+    Number(settings.lineSpacing ?? 1.5) !== 1.5 && 'межстрочный интервал',
+    Number(settings.firstLineIndentCm ?? 1.25) !== 1.25 && 'абзацный отступ',
+    !numbered && 'нумерация разделов',
+    !captions && 'нумерация подписей',
+  ].filter(Boolean).join(', ');
   const pages = usePages(cover, margins, manualZoom);
   const { zoom } = pages;
   const index = sections.findIndex(s => s.id === selected);
@@ -152,18 +170,25 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
 
   return (
     <div className="report-workspace">
-      <header className="flex flex-wrap items-center gap-3 border-b px-4 py-3">
-        <input aria-label="Название работы" className="min-w-0 flex-1 truncate rounded px-2 py-1 text-lg font-semibold focus:ring-2 focus:ring-brand"
+      <header className="editor-header">
+        <span className="editor-mark"><SectionIcon name="new" size={20} /></span>
+        <input aria-label="Название работы" className="min-w-0 flex-1 truncate rounded-lg bg-transparent px-2 py-1 text-lg font-semibold focus:bg-surface focus:ring-2 focus:ring-brand"
           disabled={locked} value={draft.title_page.lab_title} placeholder="Название работы"
           onChange={event => updateTitle("lab_title", event.target.value)} />
-        <span role="status" className="text-xs text-zinc-600">
+        <span role="status" className="editor-save-status text-xs text-zinc-600">
           {conflict ? 'Конфликт версий' : uploading ? 'Загрузка…' : busy ? 'Сохранение…'
             : error ? 'Ошибка сохранения' : recovered ? 'Восстановлены местные правки'
             : dirty ? 'Есть изменения' : '✓ Сохранено'}
         </span>
         <button className="btn-secondary" title="Ctrl + S" disabled={locked || busy || !dirty} onClick={onSave}>Сохранить</button>
+        <ContentReview projectId={projectId} topic={title.lab_title} prepare={prepareExport}
+          disabled={locked || busy} onApply={approval => {
+            const next = applyReview(draft, approval);
+            onChange(next);
+            setReviewEpoch(n => n + 1);
+          }} />
         <ReportExport disabled={locked || busy} prepare={prepareExport}
-          defaultContents={settings.tableOfContents === true} />
+          defaultContents={settings.tableOfContents === true} layoutIssues={layoutIssues} pageCount={pages.total} />
       </header>
       <div className="report-tools">
         <button aria-pressed={outline} onClick={() => toggleOutline(!outline)}>☰ Структура</button>
@@ -175,7 +200,7 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
         <button disabled={locked} onClick={addSection}>+ Раздел</button>
         <select aria-label="Активный раздел" value={selected} onChange={e => jump(e.target.value)}>
           {cover && <option value="">Титульный лист</option>}
-          {sections.map((s, i) => <option key={s.id} value={s.id}>{numbered ? (i + 1) + ' ' : ''}{s.title || 'Без названия'}</option>)}
+          {sections.map((s, i) => <option key={s.id} value={s.id}>{numbered && chapterNumbers[i] ? chapterNumbers[i] + ' ' : ''}{s.title || 'Без названия'}</option>)}
         </select>
         <button aria-pressed={showSources} onClick={() => {setShowSources(!showSources); toggleDetails(false);}}>Источники</button>
         <button className="ml-auto" aria-pressed={details} onClick={() => {toggleDetails(!details); setShowSources(false);}}>Поля и сведения</button>
@@ -210,10 +235,10 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
             const headings: { offset: number; label: string }[] = [];
             editors.get(s.id)?.state.doc.forEach((node, offset) => {
               if (node.type.name !== 'heading') return;
-              const prefix = numbered ? (i + 1) + '.' + (headings.length + 1) + ' ' : '';
+              const prefix = numbered && chapterNumbers[i] ? chapterNumbers[i] + '.' + (headings.length + 1) + ' ' : '';
               headings.push({ offset, label: prefix + (node.textContent || 'Без названия') });
             });
-            const label = (numbered ? (i + 1) + ' ' : '') + (s.title || 'Без названия');
+            const label = (numbered && chapterNumbers[i] ? chapterNumbers[i] + ' ' : '') + (s.title || 'Без названия');
             const matches = label.toLocaleLowerCase().includes(search);
             const visible = matches ? headings : headings.filter(h => h.label.toLocaleLowerCase().includes(search));
             if (!matches && !visible.length) return null;
@@ -258,21 +283,21 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           <PictureContext.Provider value={{ project: projectId, images: draft.images }}>
           <div className={cover ? 'page-flow with-cover' : 'page-flow'} data-captions={captions} data-numbered={numbered} ref={pages.flow} style={typography}>
             {sections.map((section, i) => (
-              <section key={section.id} id={'report-' + section.id} onFocus={() => select(section.id)}>
+              <section key={section.id} data-structural={!chapterNumbers[i]} id={'report-' + section.id} onFocus={() => select(section.id)}>
                 <label className="section-heading" data-title={section.title || 'Название раздела'}>
-                  {numbered && <span aria-hidden="true">{i + 1}</span>}
+                  {numbered && !!chapterNumbers[i] && <span aria-hidden="true">{chapterNumbers[i]}</span>}
                   <textarea rows={1} disabled={locked}
                     onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }}
                     value={section.title} placeholder="Название раздела" aria-label="Название раздела"
                     onChange={e => onChange({ ...draft, sections: sections.map(s =>
                       s.id === section.id ? { ...s, title: e.target.value.replace(/[\r\n]+/g, ' ') } : s) })} />
                 </label>
-                <RichSection section={section} saved={rich[section.id]} locked={locked} register={register}
+                <RichSection key={reviewEpoch} section={section} saved={rich[section.id]} locked={locked} register={register}
                   update={json => updateContent(section.id, json)} />
               </section>
             ))}
-            {draft.bibliography?.length > 0 && <div className="break-words">
-              <h2 className="my-3 text-center font-bold">Список использованных источников</h2>
+            {draft.bibliography?.length > 0 && <div className="break-words report-sources">
+              <h2 className="my-3 text-center font-bold uppercase">Список использованных источников</h2>
               {draft.bibliography.map((text, i) => <p key={i}>{i + 1}. {text}</p>)}
             </div>}
             <div className="page-end" aria-hidden="true" />
@@ -293,6 +318,10 @@ export function ReportEditor({ draft, projectId, userId, onChange, dirty, busy, 
           <p>Версия черновика: {draft.version}</p>
           <fieldset disabled={locked} className="mt-4 space-y-3 border-t pt-3">
             <legend className="font-medium">Основной текст</legend>
+            <button type="button" className="btn-secondary w-full" onClick={() =>
+              onChange({ ...draft, settings: { ...settings, pageMargins: readMargins(null),
+                fontFamily: 'Times New Roman', fontSizePt: 14, lineSpacing: 1.5, firstLineIndentCm: 1.25,
+                sectionNumbering: true, captionNumbering: true } })}>Параметры ГОСТ 7.32</button>
             <label className="block">Шрифт отчёта
               <select className="w-full rounded border p-1" value={typography.fontFamily}
                 onChange={e => onChange({ ...draft, settings: { ...settings, fontFamily: e.target.value } })}>

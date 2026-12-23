@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from app.services import doc_service_client, ml_client
 
 
@@ -67,8 +69,12 @@ def run_doc_service_pipeline(
         topic,
         uploaded_images=uploaded_images or [],
     )
-    doc_service_client.download_pdf(project_id, output_pdf_path)
     doc_service_client.download_docx(project_id, output_docx_path)
+    try:
+        doc_service_client.download_pdf(project_id, output_pdf_path)
+    except httpx.HTTPError:
+        # Keep a usable Word file even if the PDF converter is unavailable.
+        apply_result['pdf_unavailable'] = True
     return apply_result
 
 
@@ -93,6 +99,7 @@ def run_blank_project_pipeline(
 def title_page_from_form(payload: dict | None) -> dict:
     payload = payload or {}
     return {
+        'faculty': payload.get('faculty', ''),
         'department': payload.get('department', ''),
         'lab_title': payload.get('lab_title', ''),
         'lab_number': payload.get('lab_number', ''),

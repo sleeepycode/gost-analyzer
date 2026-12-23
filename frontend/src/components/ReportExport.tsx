@@ -4,6 +4,8 @@ import { exportReport, type DocumentDraft } from '@/api/client';
 type Props = {
   disabled: boolean;
   defaultContents: boolean;
+  layoutIssues: string;
+  pageCount: number;
   prepare: () => Promise<DocumentDraft>;
 };
 
@@ -16,7 +18,7 @@ function download(url: string, filename: string) {
   link.click();
 }
 
-export function ReportExport({ disabled, defaultContents, prepare }: Props) {
+export function ReportExport({ disabled, defaultContents, prepare, layoutIssues, pageCount }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [contents, setContents] = useState(defaultContents);
@@ -78,7 +80,7 @@ export function ReportExport({ disabled, defaultContents, prepare }: Props) {
     <button className="btn-primary" disabled={disabled} aria-haspopup="dialog"
       onClick={() => dialog.current?.showModal()}>Экспорт</button>
     <dialog ref={dialog} onClose={reset} aria-labelledby="export-heading"
-      className={'m-auto max-h-[92dvh] w-[94vw] rounded-2xl bg-white p-5 text-zinc-900 shadow-xl backdrop:bg-zinc-950/50 ' +
+      className={'m-auto max-h-[92dvh] w-[94vw] rounded-2xl bg-surface p-5 text-zinc-900 shadow-xl backdrop:bg-zinc-950/50 ' +
         (preview ? 'max-w-5xl' : 'max-w-lg')}>
       <div className="mb-4 flex items-center justify-between gap-4">
         <h2 id="export-heading" className="text-xl font-semibold">
@@ -87,6 +89,12 @@ export function ReportExport({ disabled, defaultContents, prepare }: Props) {
         <button className="rounded-lg px-3 py-1 text-xl hover:bg-zinc-100" aria-label="Закрыть экспорт"
           onClick={() => dialog.current?.close()}>×</button>
       </div>
+      {layoutIssues && <p className="mb-3 text-sm text-amber-800">
+        Проверьте параметры ГОСТ 7.32-2017 — {layoutIssues}. Изменить их можно в настройках редактора.
+      </p>}
+      {!contents && pageCount > 10 && <p className="mb-3 text-sm text-amber-800">
+        По оценке редактора в отчёте больше 10 страниц. Для отчёта о НИР добавьте содержание.
+      </p>}
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" className="h-4 w-4 accent-brand" checked={contents} disabled={!!progress}
           onChange={event => {

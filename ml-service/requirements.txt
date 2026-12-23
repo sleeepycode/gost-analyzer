@@ -10,3 +10,5 @@ fastapi
 uvicorn
 pydantic
 python-multipart
+
+pymorphy3==2.0.6

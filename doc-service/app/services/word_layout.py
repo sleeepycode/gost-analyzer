@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from docx.enum.text import WD_ALIGN_PARAGRAPH as Align
+from docx.enum.text import WD_ALIGN_PARAGRAPH as Align, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt, RGBColor
@@ -105,10 +105,12 @@ def title_page(doc, title, options: ReportOptions):
         p = doc.add_paragraph()
         p.alignment = align
         p.paragraph_format.first_line_indent = Pt(0)
-        p.paragraph_format.line_spacing = 1.15
+        p.paragraph_format.line_spacing = 1.0
         p.paragraph_format.space_before = Pt(gap)
         run = p.add_run(text)
         run.bold = bold
+        run.font.name = options.font_family
+        run.font.color.rgb = RGBColor(0, 0, 0)
         run.font.size = Pt(size)
 
     line(options.university, size=12, bold=True)
@@ -144,14 +146,32 @@ def title_page(doc, title, options: ReportOptions):
     br.paragraph_format.first_line_indent = Pt(0)
 
 
-def contents(doc, titles):
+def contents(doc):
     p = doc.add_paragraph()
     p.alignment = Align.CENTER
     p.paragraph_format.first_line_indent = Pt(0)
-    p.add_run('Содержание').bold = True
-    field(doc.add_paragraph(), r'TOC \o "1-3" \h \z \u', '\n'.join(titles))
+    p.add_run('СОДЕРЖАНИЕ').bold = True
     doc.settings.element.append(element('updateFields', val='true'))
-    doc.add_page_break()
+    return doc.add_page_break()
+
+
+def fill_contents(doc, boundary, width):
+    # Cache individual entries with live page references for PDF renderers
+    # that do not rebuild Word's TOC on opening a document.
+    headings = [p for p in doc.paragraphs if p.style and p.style.name.startswith('Heading')]
+    for i, heading in enumerate(headings):
+        name = f'gost_heading_{i}'
+        key = str(100000 + i)
+        heading._p.append(element('bookmarkStart', id=key, name=name))
+        heading._p.append(element('bookmarkEnd', id=key))
+        entry = boundary.insert_paragraph_before()
+        fmt = entry.paragraph_format
+        fmt.alignment = Align.LEFT
+        fmt.first_line_indent = Pt(0)
+        fmt.left_indent = Cm(0 if heading.style.name == 'Heading 1' else 1.25)
+        fmt.tab_stops.add_tab_stop(width, WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        entry.add_run(heading.text + '\t')
+        field(entry, f'PAGEREF {name} \\h', '0')
 
 
 def list_id(doc, ordered, start):

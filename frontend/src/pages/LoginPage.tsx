@@ -10,7 +10,7 @@ export function LoginPage() {
   const isRegister = params.get('mode') === 'register';
 
   const start = params.get('start');
-  const next = start === 'blank' ? '/project/new/blank' : start === 'upload' ? '/project/new' : '/';
+  const next = start === 'blank' ? '/project/new/blank' : start === 'upload' ? '/project/new' : start === 'history' ? '/history' : '/';
   const switchMode = new URLSearchParams(params);
   if (isRegister) switchMode.delete('mode');
   else switchMode.set('mode', 'register');
@@ -51,7 +51,7 @@ export function LoginPage() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-8">
-      <div className="card-panel p-6 sm:mt-8 sm:p-8">
+      <div className="card-panel auth-panel p-6 sm:mt-8 sm:p-8">
         <div className="flex flex-col items-center gap-3">
           <BrandLogo size="lg" />
           <h1 className="text-center text-2xl font-bold">{title}</h1>
@@ -60,7 +60,7 @@ export function LoginPage() {
           {isRegister ? 'Создайте аккаунт для работы с отчётами' : 'Войдите в свой аккаунт'}
         </p>
 
-        <form onSubmit={(e) => void onSubmit(e)} className="mt-8 space-y-4">
+        <form onSubmit={(e) => void onSubmit(e)} className="mt-7 space-y-5">
           <div>
             <label htmlFor="email" className="mb-1 block text-sm font-medium text-zinc-700">Email</label>
             <input

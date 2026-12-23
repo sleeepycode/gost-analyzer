@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Depends
+from io import BytesIO
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.db import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
@@ -35,6 +41,7 @@ def update_profile(
         profile = UserProfile(user_id=user.id, report_settings={})
         db.add(profile)
 
+    previous = profile.avatar_url
     changes = body.model_dump(mode="json", exclude_unset=True)
     if "display_name" in changes:
         user.display_name = changes.pop("display_name")
@@ -49,4 +56,50 @@ def update_profile(
     for key, value in changes.items():
         setattr(profile, key, value)
     db.commit()
+    if "avatar_url" in changes:
+        _remove_previous(previous)
+    return _response(user, profile)
+
+
+def _remove_previous(url: str | None):
+    if url and url.startswith("/storage/avatars/"):
+        (Path(settings.storage_dir) / "avatars" / Path(url).name).unlink(missing_ok=True)
+
+
+@router.post("/avatar")
+def upload_avatar(
+    file: UploadFile, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> ProfileResponse:
+    limit = 5 * 1024 * 1024
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(413, "Размер фото не должен превышать 5 МБ.")
+    try:
+        with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as source:
+            if source.width * source.height > 25_000_000:
+                raise HTTPException(413, "Выберите фото до 25 мегапикселей.")
+            source.thumbnail((512, 512))
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+            avatar = Image.new("RGB", image.size, "white")
+            avatar.paste(image, mask=image.getchannel("A"))
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HTTPException(422, "Выберите исправный файл JPEG, PNG или WebP.") from exc
+
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    profile = db.get(UserProfile, user.id)
+    if profile is None:
+        profile = UserProfile(user_id=user.id, report_settings={})
+        db.add(profile)
+    previous = profile.avatar_url
+    directory = Path(settings.storage_dir) / "avatars"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{uuid4().hex}.jpg"
+    try:
+        avatar.save(path, quality=90)
+        profile.avatar_url = f"/storage/avatars/{path.name}"
+        db.commit()
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    _remove_previous(previous)
     return _response(user, profile)

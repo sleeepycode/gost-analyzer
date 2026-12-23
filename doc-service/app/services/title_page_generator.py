@@ -46,11 +46,23 @@ def remove_existing_title_page(doc: Document) -> None:
     blocks = list(iter_block_items(doc))
     body_start_index = _find_body_start_index(blocks)
     
-    if body_start_index is not None and body_start_index > 0:
-        body = doc.element.body
-        children = list(body)
-        for i in range(body_start_index):
-            body.remove(children[i])
+    # Stop at an explicit cover page break, preserving any following abstract.
+    for index, block in enumerate(blocks[:body_start_index or 40]):
+        if hasattr(block, '_p') and block._p.xpath('.//w:br[@w:type="page"]'):
+            body_start_index = index + 1
+            break
+    if not body_start_index:
+        return
+    prefix = blocks[:body_start_index]
+    # A later heading alone is not evidence that preceding content is a cover.
+    if any(not hasattr(b, 'text') or b._p.xpath('.//w:drawing|.//m:oMath') for b in prefix):
+        return
+    text = normalize_text(' '.join(b.text for b in prefix))
+    if not (any(word in text for word in ('выполнил', 'проверил', 'руководитель'))
+            and any(word in text for word in ('университет', 'кафедра', 'лабораторн', 'отчёт', 'отчет'))):
+        return
+    for block in prefix:
+        block._p.getparent().remove(block._p)
 
 
 def generate_title_page(

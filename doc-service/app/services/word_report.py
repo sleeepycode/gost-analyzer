@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 
 from app.services.report_math import equation
 from app.schemas.draft import DocumentDraft, DraftBlock
-from app.services.word_layout import ReportOptions, configure, contents, element, list_id, title_page
+from app.services.word_layout import ReportOptions, configure, contents, fill_contents, element, list_id, title_page
+from app.services.gost_layout import format_structure, section_titles, structural
 
 
 class Mark(BaseModel):
@@ -101,13 +102,6 @@ def table_plan(rows):
     return cells, columns, widths
 
 
-def section_titles(draft):
-    numbered = draft.settings.get('sectionNumbering') is True
-    for index, section in enumerate(draft.sections, 1):
-        title = section.title.strip()
-        yield f'{index} {title or "Без названия"}' if numbered else title
-
-
 class WordReport:
     def __init__(self, draft):
         self.doc = Document()
@@ -123,8 +117,8 @@ class WordReport:
         self.width = page.page_width - page.left_margin - page.right_margin
         if options.cover:
             title_page(self.doc, draft.title_page, options)
-        if options.toc:
-            contents(self.doc, [title for title in section_titles(draft) if title])
+        self.toc = contents(self.doc) if options.toc else None
+        self.options = options
 
     def bookmark(self, p, key, label):
         if key in self.targets:
@@ -280,7 +274,10 @@ def write_report(draft: DocumentDraft, output: Path):
     if not isinstance(rich, dict):
         raise ValueError('Некорректный формат richSections.')
     numbered = draft.settings.get('sectionNumbering') is True
-    for index, (section, title) in enumerate(zip(draft.sections, section_titles(draft)), 1):
+    chapter = 0
+    for section, title in zip(draft.sections, section_titles(draft)):
+        if not structural(title):
+            chapter += 1
         if title:
             report.doc.add_heading(title, 1)
         if section.id in rich:
@@ -294,9 +291,9 @@ def write_report(draft: DocumentDraft, output: Path):
         for position, child in enumerate(children):
             if child.type == 'table' and not child.attrs.get('referenceId'):
                 child.attrs['referenceId'] = f'{section.id}:{position}'
-            if numbered and child.type == 'heading':
+            if numbered and not structural(title) and child.type == 'heading':
                 subsection += 1
-                child.content.insert(0, Node(type='text', text=f'{index}.{subsection} '))
+                child.content.insert(0, Node(type='text', text=f'{chapter}.{subsection} '))
             report.block(child)
     if draft.bibliography:
         report.doc.add_heading('Список использованных источников', 1)
@@ -306,4 +303,7 @@ def write_report(draft: DocumentDraft, output: Path):
             key = ids[i-1] if isinstance(ids, list) and len(ids) >= i else f'legacy-{i-1}'
             report.bookmark(p, f'source:{key}', f'[{i}]')
     report.resolve_links()
+    format_structure(report.doc, indent=report.options.indent, cover=report.options.cover)
+    if report.toc is not None:
+        fill_contents(report.doc, report.toc, report.width)
     report.doc.save(output)

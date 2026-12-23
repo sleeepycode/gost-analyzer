@@ -5,6 +5,7 @@ import zipfile
 from pathlib import Path
 
 from docx import Document
+from docx.oxml.ns import qn
 from docx.document import Document as DocxDocument
 from docx.oxml.table import CT_Tbl
 from docx.oxml.text.paragraph import CT_P
@@ -127,26 +128,21 @@ def parse_docx(
     doc = Document(str(docx_path))
     media_files = extract_media_files(docx_path, media_dir)
 
-    # Упорядоченный список имён картинок — соответствует порядку появления
-    # в документе. python-docx не даёт прямого доступа к имени картинки
-    # внутри параграфа, поэтому идём по media в порядке, который вернул zip.
-    # Порядок media в DOCX = порядок вставки в большинстве редакторов,
-    # но не гарантирован. Для точного сопоставления используем rels.
-    media_order = _resolve_media_order(doc, media_files)
-
     ids = IdGenerator()
     blocks: list[Block] = []
-    image_index = 0
 
     for item in iter_block_items(doc):
         if isinstance(item, Paragraph):
             text = item.text.strip()
-            has_image = paragraph_contains_drawing(item)
-
-            # Сначала картинка, потом текст этого же параграфа.
-            if has_image and image_index < len(media_order):
-                media_name = media_order[image_index]
-                local_path = media_files.get(media_name, "")
+            # A relationship may be used repeatedly or alongside other images.
+            for drawing in item._p.xpath(".//a:blip|.//*[local-name()='imagedata']"):
+                rid = drawing.get(qn('r:embed')) or drawing.get(qn('r:id'))
+                rel = doc.part.rels.get(rid)
+                if not rel or rel.is_external:
+                    continue
+                local_path = media_files.get(Path(rel.target_ref).name)
+                if not local_path:
+                    continue
                 img_id = ids.next("img")
                 blocks.append(
                     Block(
@@ -158,7 +154,6 @@ def parse_docx(
                         caption=None,
                     )
                 )
-                image_index += 1
 
             if text:
                 heading = is_heading(text)
@@ -193,23 +188,6 @@ def parse_docx(
                 )
             )
 
-    # Остались картинки, не привязанные к параграфам
-    while image_index < len(media_order):
-        media_name = media_order[image_index]
-        local_path = media_files.get(media_name, "")
-        img_id = ids.next("img")
-        blocks.append(
-            Block(
-                id=img_id,
-                type=BlockType.IMAGE,
-                position=len(blocks),
-                image_id=img_id,
-                image_path=local_path,
-                caption=None,
-            )
-        )
-        image_index += 1
-
     sections = _build_sections(blocks)
 
     parsed = ParsedDocument(
@@ -230,40 +208,6 @@ def parse_docx(
         len(parsed.blocks), len(parsed.sections), len(parsed.media),
     )
     return parsed
-
-
-# ----------------------------------------------------------------------
-# Привязка media к параграфам
-# ----------------------------------------------------------------------
-
-def _resolve_media_order(doc: DocxDocument, media_files: dict[str, str]) -> list[str]:
-    """
-    Возвращает имена media-файлов в порядке их появления в документе.
-
-    Проходим по rels документа, отбираем image-rels, сортируем по rId.
-    Это надёжнее, чем полагаться на порядок в zip.
-    """
-    result: list[str] = []
-    seen: set[str] = set()
-
-    for rel in doc.part.rels.values():
-        if "image" not in rel.reltype:
-            continue
-        target = rel.target_ref  # "media/image1.png"
-        name = Path(target).name
-        if name in seen:
-            continue
-        if name in media_files:
-            result.append(name)
-            seen.add(name)
-
-    # Если что-то из media не попало — добавим в конце
-    for name in media_files:
-        if name not in seen:
-            result.append(name)
-            seen.add(name)
-
-    return result
 
 
 # ----------------------------------------------------------------------

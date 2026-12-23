@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { avatarSrc, getProfile } from '@/api/profile';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { BrandLogo } from '@/components/BrandLogo';
 import { ProjectHistoryPanel } from '@/components/ProjectHistoryNav';
 import { useAuth } from '@/context/AuthContext';
@@ -8,8 +10,28 @@ export function AppShell() {
   const { user, logout } = useAuth();
   const { key, pathname, search } = useLocation();
   const start = pathname === '/login' ? new URLSearchParams(search).get('start') : null;
-  const intent = start === 'blank' || start === 'upload' ? 'start=' + start : '';
+  const intent = start === 'blank' || start === 'upload' || start === 'history' ? 'start=' + start : '';
   const [panel, setPanel] = useState<'history' | 'account' | null>(null);
+  const [avatar, setAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    setAvatar(null);
+    if (user) getProfile().then(profile => {
+      if (active) setAvatar(profile.avatar_url);
+    }).catch(() => { /* Keep the initial when the profile is unavailable. */ });
+    return () => { active = false; };
+  }, [user]);
+
+  const main = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const transition = main.current?.animate?.(
+      [{ opacity: 0.35, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' },
+    );
+    return () => transition?.cancel();
+  }, [pathname]);
+
   const controls = useRef<HTMLDivElement>(null);
 
   useEffect(() => setPanel(null), [key, user?.userId]);
@@ -37,12 +59,13 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen">
-      <header className="relative z-30 border-b border-line bg-white">
-        <nav aria-label="Основная навигация" className="mx-auto flex h-[68px] max-w-7xl items-center gap-2 px-4 sm:gap-6 md:px-8">
+      <header className="relative z-30 border-b border-line bg-surface/90 backdrop-blur-md">
+        <nav aria-label="Основная навигация" className="mx-auto flex h-[68px] max-w-[76rem] items-center gap-2 px-4 sm:gap-4 md:gap-6 md:px-8">
           <Link to="/" className="mr-auto flex items-center gap-2 text-lg font-bold tracking-tight" aria-label="Оформлятор — главная">
             <BrandLogo />
-            <span className="hidden min-[420px]:inline">Оформлятор</span>
+            <span className="hidden min-[480px]:inline">Оформлятор</span>
           </Link>
+          <ThemeToggle />
           {user ? (
             <>
               <NavLink to="/" className="nav-action hidden sm:inline-flex">Главная</NavLink>
@@ -57,13 +80,15 @@ export function AppShell() {
                 </button>
                 <button type="button" className="flex items-center gap-2 rounded-full" aria-label="Меню аккаунта"
                   aria-expanded={panel === 'account'} onClick={() => setPanel(panel === 'account' ? null : 'account')}>
-                  <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-light text-sm font-bold text-brand-dark">
+                  <span className="relative grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-brand-light text-sm font-bold text-brand-dark">
                     {user.email[0]?.toUpperCase()}
+                    {avatar && <img key={avatar} src={avatarSrc(avatar)} alt="" referrerPolicy="no-referrer"
+                      className="absolute inset-0 h-full w-full object-cover" onError={() => setAvatar(null)} />}
                   </span>
                   <span className="hidden max-w-40 truncate text-sm font-medium lg:inline">{user.email}</span>
                 </button>
                 {panel && (
-                  <div className="card-panel absolute right-0 top-full mt-3 w-[min(20rem,90vw)] p-3">
+                  <div key={panel} className="menu-pop card-panel absolute right-0 top-full mt-3 w-[min(20rem,90vw)] p-3">
                     {panel === 'history' ? <ProjectHistoryPanel /> : (
                       <>
                         <p className="truncate border-b border-line px-2 pb-3 text-sm">{user.email}</p>
@@ -86,8 +111,8 @@ export function AppShell() {
           )}
         </nav>
       </header>
-      <main className="p-4 md:p-8">
-        <Outlet />
+      <main ref={main} className="p-4 md:p-8">
+        <Outlet context={setAvatar} />
       </main>
     </div>
   );

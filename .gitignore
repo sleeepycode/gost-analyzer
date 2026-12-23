@@ -98,3 +98,4 @@ temp/
 ~$*.docx
 ~$*.xlsx
 ~$*.pptx
+/graphify-out/
