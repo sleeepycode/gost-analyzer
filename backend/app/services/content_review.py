@@ -200,7 +200,17 @@ def review_project(project, request):
             response.raise_for_status()
             result = response.json()
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(503, 'Проверка недоступна. Проверьте локальную Ollama и повторите попытку. Текст не изменён.') from exc
+        ai = ml_client.ai_status()
+        name = f" ({ai['model']})" if ai['model'] else ''
+        reason = {
+            'ready': 'Модель установлена, но проверка не удалась. Повторите попытку.',
+            'downloading': f'Идёт загрузка модели{name}. Дождитесь готовности ИИ и повторите проверку.',
+            'missing': f'Модель{name} не установлена в Ollama.',
+            'error': f'Не удалось скачать модель{name}. Проверьте подключение и свободное место.',
+            'disabled': 'ИИ отключён в настройках сервиса.',
+            'unavailable': 'Не удалось связаться с сервисом ИИ. Повторите попытку позже.',
+        }[ai['status']]
+        raise HTTPException(503, reason + ' Текст не изменён.') from exc
 
     proposals = []
     for item in result['corrections']:
