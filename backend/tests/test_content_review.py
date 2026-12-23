@@ -71,3 +71,30 @@ def test_review_formula_and_table_order(tmp_path, monkeypatch):
     monkeypatch.setattr(content_review, 'resolve_primary_project_docx', lambda project: path)
     _, sample, *_ = content_review.collect(SimpleNamespace(source_type='docx'), content_review.ReviewRequest())
     assert sample == [('R = (U)/(I)', None), ('6 Ом', None), ('Итог измерения', 'p:1')]
+
+
+@pytest.mark.parametrize('state, message', [
+    ('missing', 'не установлена'), ('downloading', 'Идёт загрузка'),
+    ('error', 'Не удалось скачать'), ('unknown', 'Не удалось связаться'),
+])
+def test_review_failure_explains_ai_state(monkeypatch, state, message):
+    import httpx
+
+    monkeypatch.setattr(content_review, 'collect', lambda *_: ({}, [], '', [], 0))
+    monkeypatch.setattr(content_review.ml_client, '_base_url', lambda: 'http://ml-service:8001')
+
+    def offline(*args, **kwargs):
+        raise httpx.ConnectError('offline')
+
+    def status(url, **kwargs):
+        assert url.endswith('/health/ai')
+        return httpx.Response(200, request=httpx.Request('GET', url),
+                              json={'status': state, 'model': 'test', 'internal': 'private'})
+
+    monkeypatch.setattr(httpx.Client, 'post', offline)
+    monkeypatch.setattr(httpx, 'get', status)
+    with pytest.raises(HTTPException) as exc:
+        content_review.review_project(None, None)
+    assert exc.value.status_code == 503
+    assert message in exc.value.detail
+    assert 'private' not in exc.value.detail

@@ -1,3 +1,4 @@
+import { AiStatus } from './AiStatus';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch, getApiBase, parseJsonOrThrow, type DocumentDraft } from '@/api/client';
 
@@ -110,6 +111,7 @@ export function ContentReview({ projectId, topic, disabled, prepare, approved, o
         <button type="button" className="rounded-lg px-3 py-1 text-xl hover:bg-zinc-100" aria-label="Закрыть проверку" onClick={close}>×</button>
       </header>
       <section className="min-h-0 space-y-4 overflow-auto p-5 text-sm leading-relaxed">
+        <AiStatus details />
         {loading && <div role="status" className="card-panel-muted py-8 text-center">
           <div className="mb-2 font-semibold text-brand">Локальная модель читает отчёт…</div>
           Проверяю текст и готовлю предложения. Можно закрыть окно без изменений.

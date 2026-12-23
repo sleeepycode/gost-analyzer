@@ -18,7 +18,8 @@ docker compose logs --tail 80 backend doc-service ml-service
 | Страница есть, API возвращает HTML или 502 | Проверьте `http://localhost:8002/health`, прокси `/users` и `/projects`, затем пересоберите Frontend при изменении nginx |
 | База отклоняет пароль | Сверьте параметры существующего тома. Для отдельной службы Windows проверьте, какой экземпляр слушает 5432. См. [подключение](docker.md#подключение-к-postgresql) |
 | Alembic сообщает о существующей таблице | Остановите повторные попытки, сопоставьте `current`, `heads` и реальную схему по [инструкции миграций](../development/migrations.md) |
-| Ollama отвечает, но генерация не работает | Проверьте `docker compose exec ollama ollama list` и `OLLAMA_MODEL`. Для штатной модели выполните `docker compose exec ollama ollama pull qwen2.5:3b` |
+| ИИ недоступен или модель не установлена | Откройте `/health/ai`, проверьте `docker compose exec ollama ollama list` и `OLLAMA_MODEL`. При ручной установке используйте `docker compose exec ollama ollama pull qwen2.5:3b` с выбранным именем модели |
+| Ошибка загрузки модели | Проверьте доступ Ollama к интернету, место на диске и `docker compose logs ollama ml-service`. Для повторной автозагрузки выполните `docker compose restart ml-service` после устранения причины |
 | Нет текста на рисунках | Проверьте [условия запуска OCR](../../ml-service/docs/ocr-fallback.md). В быстром режиме это ожидаемо |
 | Ошибка PDF | Сначала проверьте DOCX. Затем посмотрите логи Document Service и проверьте `docker compose exec doc-service soffice --version` |
 | Не сохраняется черновик | Проверьте срок сессии, ответ запроса PUT и доступность файлового хранилища. При 409 сохраните локальную копию до загрузки другой версии |

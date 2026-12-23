@@ -28,9 +28,15 @@ def _local_base():
     return base
 
 
+class MissingModel(RuntimeError):
+    pass
+
+
 def _check_model(session, base):
     response = session.post(base + '/api/show', json={'model': OLLAMA_MODEL},
                             timeout=(2, 5), allow_redirects=False)
+    if response.status_code == 404:
+        raise MissingModel('Локальная модель не установлена.')
     if response.status_code != 200:
         raise RuntimeError('Локальная модель недоступна.')
     info = response.json()

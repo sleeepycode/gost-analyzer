@@ -42,10 +42,11 @@
 | --- | --- |
 | `AI_PROVIDER` | Поставщик модели, по умолчанию `ollama` |
 | `OLLAMA_BASE_URL` | Локально `http://localhost:11434`, в Compose `http://ollama:11434` |
-| `OLLAMA_MODEL` | По умолчанию `qwen2.5:3b`. Имя должно совпадать с доступной моделью |
+| `OLLAMA_MODEL` | По умолчанию `qwen2.5:3b`. Задаётся в корневом `.env` для ML и проверки готовности Ollama |
+| `OLLAMA_AUTO_PULL` | В Compose по умолчанию `true`. Укажите `false` для ручной установки. Вне Compose автозагрузка выключена по умолчанию |
 | `BACKEND_BASE_URL` | В Compose `http://backend:8002` |
 | `IMAGE_ANALYSIS_MODE`, `MAX_OCR_IMAGES` | В Compose `fast` и `0`. Анализ документа пропускает OCR |
 | `ENABLE_IMAGE_AI` | В Compose `false`. Генерация для изображений отключена |
 | `IMAGE_DOWNLOAD_TIMEOUT` | Параметр загрузки изображений в локальном шаблоне |
 
-Перед изменением проверьте, где задаётся параметр. Например, `OLLAMA_MODEL` не передаётся штатным Compose из корневого `.env`. Для смены модели укажите переменную в окружении `ml-service` и загрузите модель в Ollama.
+После изменения настроек модели выполните `docker compose up -d`.

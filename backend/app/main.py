@@ -13,6 +13,7 @@ from app.api.tasks import router as tasks_router
 from app.api.projects import router as projects_router
 from app.core.config import settings, ensure_dirs, get_cors_origins
 from app.core.db import init_db
+from app.services.ml_client import ai_status
 from app.services.orchestrator import check_integrations
 
 
@@ -67,6 +68,8 @@ def create_app() -> FastAPI:
                 'details': jsonable_encoder(exc.errors()),
             },
         )
+
+    app.get('/health/ai')(ai_status)
 
     @app.get('/health')
     def healthcheck():
