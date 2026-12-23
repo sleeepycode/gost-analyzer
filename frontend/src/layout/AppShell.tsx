@@ -1,3 +1,4 @@
+import { AiProvider, AiStatus } from '@/components/AiStatus';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { avatarSrc, getProfile } from '@/api/profile';
@@ -58,6 +59,7 @@ export function AppShell() {
   }, [panel]);
 
   return (
+    <AiProvider enabled={!!user}>
     <div className="min-h-screen">
       <header className="relative z-30 border-b border-line bg-surface/90 backdrop-blur-md">
         <nav aria-label="Основная навигация" className="mx-auto flex h-[68px] max-w-[76rem] items-center gap-2 px-4 sm:gap-4 md:gap-6 md:px-8">
@@ -65,6 +67,7 @@ export function AppShell() {
             <BrandLogo />
             <span className="hidden min-[480px]:inline">Оформлятор</span>
           </Link>
+          {user && <div className="hidden lg:flex"><AiStatus /></div>}
           <ThemeToggle />
           {user ? (
             <>
@@ -110,10 +113,12 @@ export function AppShell() {
             </>
           )}
         </nav>
+        {user && <div className="flex justify-center pb-2 lg:hidden"><AiStatus /></div>}
       </header>
       <main ref={main} className="p-4 md:p-8">
         <Outlet context={setAvatar} />
       </main>
     </div>
+    </AiProvider>
   );
 }
