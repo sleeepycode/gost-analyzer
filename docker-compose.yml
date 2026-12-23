@@ -31,11 +31,11 @@ services:
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
-      test: ["CMD", "ollama", "list"]
+      test: ["CMD", "ollama", "show", "${OLLAMA_MODEL:-qwen2.5:3b}"]
       interval: 10s
       timeout: 10s
       retries: 10
-      start_period: 20s
+      start_period: 15m
     restart: unless-stopped
 
   backend:
@@ -118,12 +118,14 @@ services:
       ENABLE_IMAGE_AI: "false"
       AI_PROVIDER: ollama
       OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5:3b}"
+      OLLAMA_AUTO_PULL: "${OLLAMA_AUTO_PULL:-true}"
       BACKEND_BASE_URL: http://backend:8002
     ports:
       - "8001:8001"
     depends_on:
       ollama:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test:
         [
