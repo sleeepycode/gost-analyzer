@@ -2,14 +2,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.config import settings
 from app.core.errors import require_docx_upload, raise_api_error
+from app.models.user import User
 from app.models.task import DocumentTask, TaskStatus
 from app.models.project import Project, ProjectStatus
 from app.schemas.task import (
@@ -20,11 +19,25 @@ from app.schemas.task import (
     TaskDeleteResponse,
 )
 from app.services.download_files import resolve_task_output, task_output_flags
-from app.services.storage import save_input_file, get_report_path
+from app.services.storage import save_input_file
 from app.services.task_pipeline import run_document_task_pipeline
 from app.services import orchestrator
 
 router = APIRouter(prefix='/tasks', tags=['tasks'])
+
+
+def _check_owner(owner: User, user_id: str | None) -> None:
+    if user_id is not None and user_id != owner.id:
+        raise HTTPException(403, 'Нельзя использовать идентификатор другого пользователя.')
+
+
+def _owned_task(db: Session, task_id: str, owner: User) -> DocumentTask:
+    task = db.scalar(select(DocumentTask).where(
+        DocumentTask.id == task_id, DocumentTask.user_id == owner.id,
+    ))
+    if task is None:
+        raise HTTPException(404, 'Задача не найдена.')
+    return task
 
 
 def _get_project_or_404(db: Session, project_id: str) -> Project:
@@ -54,18 +67,18 @@ def create_task(
     student_name: str = Form(...),
     reviewer_name: str = Form(...),
     discipline: str = Form(...),
-    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _check_owner(owner, user_id)
     require_docx_upload(file.filename)
 
     project: Project | None = None
     if project_id:
-        owner = get_current_user(credentials, db)
         project = _get_project_or_404(db, project_id)
         if not user_id:
             raise HTTPException(status_code=400, detail='Для привязки задачи к проекту требуется user_id.')
-        if project.user_id != owner.id or user_id != owner.id:
+        if project.user_id != owner.id:
             raise HTTPException(status_code=403, detail='Проект принадлежит другому пользователю.')
 
     payload = {
@@ -80,7 +93,7 @@ def create_task(
     }
 
     task = DocumentTask(
-        user_id=user_id,
+        user_id=owner.id,
         project_id=project_id,
         original_filename=file.filename,
         input_path='',
@@ -106,11 +119,11 @@ def create_task(
 def list_tasks(
     limit: int = Query(default=20, ge=1, le=100),
     user_id: str | None = Query(default=None),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    stmt = select(DocumentTask)
-    if user_id:
-        stmt = stmt.where(DocumentTask.user_id == user_id)
+    _check_owner(owner, user_id)
+    stmt = select(DocumentTask).where(DocumentTask.user_id == owner.id)
     stmt = stmt.order_by(DocumentTask.created_at.desc()).limit(limit)
     tasks = db.execute(stmt).scalars().all()
     items = [
@@ -130,11 +143,8 @@ def list_tasks(
 
 
 @router.get('/{task_id}', response_model=TaskStatusResponse)
-def get_task(task_id: str, db: Session = Depends(get_db)):
-    task = db.get(DocumentTask, task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail='Задача не найдена.')
-
+def get_task(task_id: str, owner: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    task = _owned_task(db, task_id, owner)
     flags = task_output_flags(task)
     return TaskStatusResponse(
         task_id=task.id,
@@ -159,15 +169,11 @@ def download_result(
         alias='format',
         description='Формат: pdf или docx',
     ),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    task = db.get(DocumentTask, task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail='Задача не найдена.')
-    if not task.user_id:
-        raise HTTPException(status_code=403, detail='У задачи не задан владелец. Скачивание запрещено.')
-    if task.user_id != user_id:
-        raise HTTPException(status_code=403, detail='Нельзя скачать файл другой пользователя.')
+    _check_owner(owner, user_id)
+    task = _owned_task(db, task_id, owner)
     fmt = format.lower().strip()
     path, media_type, filename = resolve_task_output(task, fmt)
     return FileResponse(str(path), media_type=media_type, filename=filename)
@@ -177,15 +183,13 @@ def download_result(
 def download_report(
     task_id: str,
     user_id: str = Query(..., description='Идентификатор пользователя'),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    task = db.get(DocumentTask, task_id)
-    if not task or not task.report_path:
-        raise HTTPException(status_code=404, detail='Отчёт не найден.')
-    if not task.user_id:
-        raise HTTPException(status_code=403, detail='У задачи не задан владелец. Скачивание отчёта запрещено.')
-    if task.user_id != user_id:
-        raise HTTPException(status_code=403, detail='Нельзя скачать отчёт другой пользователя.')
+    _check_owner(owner, user_id)
+    task = _owned_task(db, task_id, owner)
+    if not task.report_path or not Path(task.report_path).is_file():
+        raise HTTPException(404, 'Отчёт не найден.')
     return FileResponse(task.report_path, media_type='application/json', filename=f'{task_id}.json')
 
 
@@ -193,16 +197,11 @@ def download_report(
 def delete_task(
     task_id: str,
     user_id: str = Query(..., description='Идентификатор пользователя'),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    task = db.get(DocumentTask, task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail='Задача не найдена.')
-    if not task.user_id:
-        raise HTTPException(status_code=403, detail='У задачи не задан владелец. Удаление запрещено.')
-    if task.user_id != user_id:
-        raise HTTPException(status_code=403, detail='Нельзя удалить задачу другого пользователя.')
-
+    _check_owner(owner, user_id)
+    task = _owned_task(db, task_id, owner)
     paths_to_delete = [task.input_path, task.report_path, task.output_path]
     output_paths = (task.payload or {}).get('output_paths') or {}
     paths_to_delete.extend(output_paths.values())
@@ -221,12 +220,14 @@ def delete_task(
 def extract_docx(
     file: UploadFile = File(...),
     user_id: str | None = Form(default=None),
+    owner: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _check_owner(owner, user_id)
     require_docx_upload(file.filename)
 
     task = DocumentTask(
-        user_id=user_id,
+        user_id=owner.id,
         original_filename=file.filename,
         input_path='',
         payload={},
@@ -239,6 +240,7 @@ def extract_docx(
     db.refresh(task)
 
     input_path = save_input_file(task.id, file)
+    task.input_path = str(input_path)
     if Path(input_path).stat().st_size == 0:
         task.status = TaskStatus.FAILED
         task.errors = ['Входной файл пустой.']

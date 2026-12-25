@@ -44,6 +44,7 @@ from app.services.project_docx import resolve_primary_project_docx
 from app.services.storage import (
     ensure_project_dirs,
     get_project_draft_path,
+    get_project_root,
     save_project_source_file,
     copy_project_file_to_task_input,
 )
@@ -276,6 +277,20 @@ def update_project_draft(
         version=next_draft.version,
         draft=next_draft,
     )
+
+
+@router.get("/{project_id}/images/{filename}")
+def project_image(project_id: str, filename: str, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    project = _owned_project(project_id, db, current_user)
+    require_image_upload(filename)
+    folder = get_project_root(project.id) / "images"
+    path = folder / filename
+    if (Path(filename).name != filename or "\\" in filename or folder.is_symlink()
+            or path.is_symlink() or not path.is_file()):
+        raise HTTPException(404, "Изображение не найдено.")
+    return FileResponse(path, headers={"Cache-Control": "private, no-store",
+                                       "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{project_id}/files", response_model=ProjectFileUploadResponse)

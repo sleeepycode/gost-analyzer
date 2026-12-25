@@ -59,6 +59,7 @@ Invoke-WebRequest -Method Post -Uri "$project/export" -Headers $headers -Content
 | --- | --- |
 | `POST /projects/upload` | Форма с `file` DOCX, необязательными `user_id` и `topic` |
 | `POST /projects/{project_id}/files` | Форма с `file` PNG/JPEG и `user_id` |
+| `GET /projects/{project_id}/images/{filename}` | PNG или JPEG из текущего проекта. Доступ только владельцу по Bearer-токену |
 | `GET /projects/{project_id}/suggestions` | Query `user_id` |
 | `POST /projects/{project_id}/suggestions/apply` | Query `user_id` и JSON `{"suggestion_ids":["<id>"]}` |
 | `POST /projects/{project_id}/analyze` | Query `user_id`, анализ структуры |

@@ -42,6 +42,7 @@ def client(tmp_path):
     email = uid + "@example.org"
     with TestingSessionLocal() as db:
         db.add(User(id=uid, email=email, password_hash="unused"))
+        db.add(User(id="user-2", email="second@example.org", password_hash="unused"))
         db.commit()
     headers = {"Authorization": "Bearer " + create_access_token(uid, email)}
 
@@ -223,26 +224,43 @@ def test_list_tasks_can_filter_by_user_id(client: TestClient):
         )
     }
 
-    user1_data = _form_data()
-    user1_data["user_id"] = "user-1"
-    user2_data = _form_data()
-    user2_data["user_id"] = "user-2"
+    second = {"Authorization": "Bearer " + create_access_token("user-2", "second@example.org")}
+    first_task = client.post("/tasks", data=_form_data(), files=files).json()["task_id"]
+    other_data = {**_form_data(), "user_id": "user-2"}
+    second_task = client.post("/tasks", data=other_data, files=files, headers=second).json()["task_id"]
+    for url in ("/tasks", "/tasks?user_id=demo-user-1"):
+        assert [row["task_id"] for row in client.get(url).json()["items"]] == [first_task]
+    assert [row["task_id"] for row in client.get("/tasks", headers=second).json()["items"]] == [second_task]
+    assert client.get("/tasks?user_id=user-2").status_code == 403
+    assert client.post("/tasks", data=other_data, files=files).status_code == 403
+    assert client.post("/tasks/extract", data=other_data, files=files).status_code == 403
+    path = "/tasks/" + first_task
+    assert client.get(path, headers=second).status_code == 404
+    for suffix in ("/report", "/download"):
+        assert client.get(path + suffix, params={"user_id": "user-2"}, headers=second).status_code == 404
+    assert client.delete(path, params={"user_id": "user-2"}, headers=second).status_code == 404
+    assert client.get(path).status_code == 200
 
-    resp1 = client.post("/tasks", data=user1_data, files=files)
-    assert resp1.status_code == 200
-    task1 = resp1.json()["task_id"]
 
-    resp2 = client.post("/tasks", data=user2_data, files=files)
-    assert resp2.status_code == 200
-    task2 = resp2.json()["task_id"]
+def test_task_owner_inferred_from_session(client):
+    files = {"file": ("sample.docx", _valid_docx_bytes())}
+    data = _form_data()
+    data.pop("user_id")
+    assert client.post("/tasks", data=data, files=files).status_code == 200
+    assert client.post("/tasks/extract", files=files).status_code == 200
+    rows = client.get("/tasks").json()["items"]
+    assert len(rows) == 2 and all(r["user_id"] == "demo-user-1" for r in rows)
 
-    filtered_user1 = client.get("/tasks?limit=10&user_id=user-1")
-    assert filtered_user1.status_code == 200
-    items1 = filtered_user1.json()["items"]
-    assert items1
-    assert all(item["user_id"] == "user-1" for item in items1)
-    assert any(item["task_id"] == task1 for item in items1)
-    assert not any(item["task_id"] == task2 for item in items1)
+
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/tasks"), ("POST", "/tasks"), ("POST", "/tasks/extract"),
+    ("GET", "/tasks/sample"), ("DELETE", "/tasks/sample"),
+    ("GET", "/tasks/sample/download"), ("GET", "/tasks/sample/report"),
+])
+def test_tasks_require_login(client, method, path):
+    client.headers.pop("Authorization")
+    response = client.request(method, path, params={"user_id": "demo-user-1"})
+    assert response.status_code == 401
 
 
 def test_delete_task_removes_db_record_and_files(client: TestClient):

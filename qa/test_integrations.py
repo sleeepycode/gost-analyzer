@@ -103,3 +103,31 @@ def test_int07(owner, draft):
     assert 'no-store' in result.headers['Cache-Control']
     from urllib.parse import unquote
     assert original+'.pdf' in unquote(result.headers['Content-Disposition'])
+
+
+def test_int08(owner, other):
+    path = owner.create('Закрытые изображения')
+    content = word(64, 64)
+    with ZipFile(BytesIO(content)) as package:
+        picture = package.read(next(n for n in package.namelist() if n.startswith('word/media/')))
+    owner.call('POST', path+'/files', data={'user_id': owner.uid}, files={'file': ('рисунок.png', picture)})
+    url = path + '/images/рисунок.png'
+    result = owner.call('GET', url)
+    assert result.content == picture and 'no-store' in result.headers['Cache-Control']
+    other.call('GET', url, 403)
+    owner.call('GET', url, 401, headers={'Authorization': None})
+    owner.call('GET', '/storage'+url, 404)
+    owner.call('GET', '/storage'+path+'/document.json', 404)
+
+
+def test_int09(processed, other):
+    user, _ = processed
+    rows = user.call('GET', '/tasks').json()['items']
+    assert len(rows) == 1
+    task = '/tasks/' + rows[0]['task_id']
+    assert other.call('GET', '/tasks').json()['items'] == []
+    other.call('GET', task, 404)
+    other.call('GET', task+'/download', 404, params={'user_id': other.uid})
+    other.call('GET', task+'/report', 404, params={'user_id': other.uid})
+    other.call('DELETE', task, 404, params={'user_id': other.uid})
+    assert user.call('GET', task).json()['has_output_docx']

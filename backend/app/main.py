@@ -36,12 +36,9 @@ def create_app() -> FastAPI:
     app.include_router(tasks_router)
     app.include_router(projects_router)
 
-    # Раздача файлов проекта по HTTP, чтобы ML и Doc Service могли брать картинки по URL.
-    app.mount(
-        '/storage',
-        StaticFiles(directory=Path(settings.storage_dir)),
-        name='storage',
-    )
+    avatars = Path(settings.storage_dir) / 'avatars'
+    avatars.mkdir(exist_ok=True)
+    app.mount('/storage/avatars', StaticFiles(directory=avatars), name='avatars')
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_: Request, exc: HTTPException):

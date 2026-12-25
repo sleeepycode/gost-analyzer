@@ -1,9 +1,11 @@
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import time
 import traceback
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from ml.review import ReviewInput, review
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -191,6 +193,29 @@ def review_report(request: ReviewInput):
     except Exception as exc:
         logger.warning("Local review failed: %s", type(exc).__name__)
         raise HTTPException(503, "Локальная модель не смогла выполнить проверку. Повторите попытку.") from exc
+
+
+@app.post("/analyze-upload")
+def analyze_upload(file: UploadFile, project_id: str = Form(""), topic: str = Form(""),
+                   document_text: str = Form("")):
+    """Process a private attachment without fetching it from public storage."""
+    name = Path(file.filename or "").name
+    suffix = Path(name).suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg"}:
+        raise HTTPException(422, "Ожидается изображение PNG или JPEG.")
+    data = file.file.read(12_000_001)
+    if not data or len(data) > 12_000_000:
+        raise HTTPException(413, "Ожидается непустое изображение до 12 МБ.")
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / ("image" + suffix)
+        path.write_bytes(data)
+        result = analyze(AnalyzeRequest(
+            project_id=project_id, topic=topic, document_text=document_text,
+            images=[ImageItem(image_id=Path(name).stem, path=str(path), source="user_uploaded_image")],
+        ))
+        for item in result.get("images") or []:
+            item["path"] = name
+        return result
 
 
 @app.post("/analyze")

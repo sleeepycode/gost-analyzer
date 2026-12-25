@@ -28,12 +28,16 @@ def test_private_route_contract(module):
 
 def test_private_files_not_publicly_mounted():
     from pathlib import Path
-    # Check the shipped storage layout even when the test runner separates temp dirs.
-    private = Path(settings.storage_dir).resolve() / 'projects'
+    private_dirs = [Path(p).resolve() for p in (settings.projects_dir, settings.input_dir,
+                                                settings.output_dir, settings.report_dir)]
+    # CI separates directories, whereas Compose nests them inside storage.
+    private_dirs.extend(Path(settings.storage_dir).resolve() / child
+                        for child in ('projects', 'inputs', 'outputs', 'reports'))
     for route in app.routes:
         if isinstance(route, Mount) and getattr(route.app, 'directory', None):
-            assert not private.is_relative_to(Path(route.app.directory).resolve()), (
-                'Project directory must be outside a general static mount')
+            public = Path(route.app.directory).resolve()
+            for private in private_dirs:
+                assert not private.is_relative_to(public) and not public.is_relative_to(private)
 
 
 @pytest.mark.parametrize('state', ['valid', 'expired', 'account-removed'])

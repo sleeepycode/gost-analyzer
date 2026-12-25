@@ -204,3 +204,27 @@ def test_ui11(page, owner, size):
     assert extract.value.status == 200
     expect(page.get_by_text('При измерении время обработки', exact=False).first).to_be_visible()
     expect(page.get_by_role('button', name='Далее →')).to_be_enabled()
+
+
+def test_ui12(page, owner):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    path = owner.create('Закрытые изображения')
+    login(page, owner)
+    page.goto(URL+path.replace('/projects/', '/project/')+'/edit')
+    page.locator('.ProseMirror[contenteditable=true]').first.click()
+    with ZipFile(BytesIO(word(64, 64))) as package:
+        picture = package.read(next(n for n in package.namelist() if n.startswith('word/media/')))
+    with page.expect_response(lambda r: r.request.method == 'PUT' and '/draft' in r.url) as saved:
+        page.locator('input[type=file][accept^=".png"]').set_input_files({
+            'name': 'diagram.png', 'mimeType': 'image/png', 'buffer': picture,
+        })
+    assert saved.value.status == 200
+    for attempt in range(2):
+        image = page.locator('figure img[alt="diagram.png"]').first
+        expect(image).to_be_visible()
+        page.wait_for_function('document.querySelector("figure img")?.naturalWidth === 64')
+        assert image.get_attribute('src').startswith('blob:')
+        if attempt == 0:
+            page.reload()
