@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from app.core.db import get_db
 from app.core.deps import get_current_user
-from app.core.errors import require_docx_upload, raise_api_error
+from app.core.errors import check_upload_size, require_docx_upload, raise_api_error
 from app.models.user import User
 from app.models.task import DocumentTask, TaskStatus
 from app.models.project import Project, ProjectStatus
@@ -72,6 +72,7 @@ def create_task(
 ):
     _check_owner(owner, user_id)
     require_docx_upload(file.filename)
+    check_upload_size(file.size, 100 * 1024 * 1024, '100 МиБ')
 
     project: Project | None = None
     if project_id:
@@ -225,6 +226,7 @@ def extract_docx(
 ):
     _check_owner(owner, user_id)
     require_docx_upload(file.filename)
+    check_upload_size(file.size, 100 * 1024 * 1024, '100 МиБ')
 
     task = DocumentTask(
         user_id=owner.id,

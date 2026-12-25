@@ -1,19 +1,30 @@
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+
 import jwt
 
 from app.core.config import settings
 
 ALGORITHM = 'HS256'
+_passwords = PasswordHasher()
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    return _passwords.hash(password)
 
 
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
+    try:
+        if hashed.startswith('$2'):
+            # Existing bcrypt accounts. Never truncate a password to fit.
+            data = plain.encode('utf-8')
+            return len(data) <= 72 and bcrypt.checkpw(data, hashed.encode('utf-8'))
+        return _passwords.verify(hashed, plain)
+    except (VerificationError, InvalidHashError, ValueError):
+        return False
 
 
 def create_access_token(user_id: str, email: str) -> str:

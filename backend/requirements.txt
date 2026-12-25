@@ -11,5 +11,6 @@ pytest
 httpx
 PyJWT
 bcrypt
+argon2-cffi
 email-validator
 Pillow

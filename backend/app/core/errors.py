@@ -15,6 +15,11 @@ def raise_api_error(
     raise HTTPException(status_code=status_code, detail=payload)
 
 
+def check_upload_size(size: int | None, limit: int, label: str) -> None:
+    if size is not None and size > limit:
+        raise_api_error('file_too_large', f'Файл превышает лимит {label}.', status_code=413)
+
+
 def require_docx_upload(filename: str | None) -> None:
     if not filename or not filename.lower().endswith('.docx'):
         raise_api_error(
