@@ -34,6 +34,10 @@ export function LoginPage() {
       setError('Пароль должен быть не короче 6 символов.');
       return;
     }
+    if (Array.from(password).length > 128) {
+      setError('Пароль должен содержать не более 128 символов.');
+      return;
+    }
     setSubmitting(true);
     try {
       if (isRegister) {

@@ -78,3 +78,25 @@ def test_register_login_and_me(auth_client: TestClient):
     assert me.status_code == 200
     assert me.json()["email"] == "student@example.com"
     assert me.json()["display_name"] == "Иван"
+
+
+@pytest.mark.parametrize('password', ['a' * 128, 'Проверка' * 5])
+def test_long_password_roundtrip(auth_client, password):
+    data = dict(email='long@example.com', password=password)
+    assert auth_client.post('/auth/register', json=data).status_code == 200
+    assert auth_client.post('/auth/login', json=data).status_code == 200
+    assert auth_client.post('/auth/login', json={**data, 'password': password[:-1] + 'z'}).status_code == 401
+
+
+def test_private_validation_error(auth_client):
+    response = auth_client.post('/auth/register', json=dict(email='test@example.com', password='x9!Za'))
+    assert response.status_code == 422
+    assert 'x9!Za' not in response.text
+
+
+def test_existing_bcrypt_password():
+    import bcrypt
+    from app.core.security import verify_password
+    hashed = bcrypt.hashpw(b'a' * 72, bcrypt.gensalt(rounds=4)).decode()
+    assert verify_password('a' * 72, hashed)
+    assert not verify_password('a' * 73, hashed)

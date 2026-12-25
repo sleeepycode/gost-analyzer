@@ -13,7 +13,7 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.services.document_export import MEDIA_TYPES, export_document
 from app.core.config import settings
-from app.core.errors import require_docx_upload, require_image_upload, raise_api_error
+from app.core.errors import check_upload_size, require_docx_upload, require_image_upload, raise_api_error
 from app.models.project import Project, ProjectSourceType, ProjectStatus
 from app.models.task import DocumentTask, TaskStatus
 from app.schemas.project import (
@@ -150,6 +150,7 @@ def upload_project_file(
     if not file.filename:
         raise_api_error("invalid_file_format", "Имя файла отсутствует.")
     require_docx_upload(file.filename)
+    check_upload_size(file.size, 100 * 1024 * 1024, '100 МиБ')
 
     project = Project(
         user_id=_check_user(current_user, user_id),
@@ -306,6 +307,7 @@ def upload_project_additional_file(
     if not file.filename:
         raise_api_error("invalid_file_format", "Имя файла отсутствует.")
     require_image_upload(file.filename)
+    check_upload_size(file.size, 12_000_000, '12 МБ')
 
     try:
         file_path = save_project_source_file(project_id, file)

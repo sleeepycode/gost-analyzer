@@ -1,8 +1,12 @@
-# ГОСТ Analyzer
+# Оформлятор · ГОСТ Analyzer
+
+[![CI](https://github.com/sleeepycode/gost-analyzer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sleeepycode/gost-analyzer/actions/workflows/ci.yml)
+
+[Демонстрация за 5 минут](docs/demo.md) · [Запуск](#быстрый-запуск) · [Первый отчёт](#первый-отчёт) · [Правила оформления](docs/gost-check.md) · [Результаты тестирования](qa/REPORT.md) · [Документация](docs/README.md)
 
 **Оформлятор** — веб-приложение для подготовки учебных отчётов. Создайте работу с чистого листа в браузере или загрузите существующий DOCX. Готовый отчёт можно скачать в формате Word или PDF.
 
-[Быстрый запуск](#быстрый-запуск) · [Первый отчёт](#первый-отчёт) · [Документация](docs/README.md) · [Участие в разработке](CONTRIBUTING.md)
+**Локальная проверка текста.** Ollama предлагает исправления и черновики разделов. Вы решаете, какие правки применить. Загруженный оригинал сохраняется.
 
 ![Мои проекты](docs/assets/screenshots/projects.png)
 

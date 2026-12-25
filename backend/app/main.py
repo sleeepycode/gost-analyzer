@@ -62,7 +62,7 @@ def create_app() -> FastAPI:
             content={
                 'code': 'validation_error',
                 'message': 'Некорректные входные данные.',
-                'details': jsonable_encoder(exc.errors()),
+                'details': jsonable_encoder(exc.errors(), exclude={'input', 'ctx'}),
             },
         )
 
