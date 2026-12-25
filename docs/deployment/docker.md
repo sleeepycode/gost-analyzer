@@ -1,6 +1,6 @@
 # Развёртывание через Docker Compose
 
-[Документация](../README.md) · [Чистая установка](../../README.md#быстрый-запуск) · [Переменные](environment.md) · [Диагностика](troubleshooting.md)
+[Документация](../README.md) · [Чистая установка](../../README.md#быстрый-запуск) · [Переменные](environment.md) · [CI](ci.md) · [Диагностика](troubleshooting.md)
 
 Команды выполняются в PowerShell в корне репозитория. Для всех шести сервисов нужен работающий Docker с Linux-контейнерами и Compose с поддержкой `--wait`. Отдельно устанавливать Python, npm, PostgreSQL и LibreOffice на хост для этой конфигурации не требуется.
 
@@ -41,4 +41,6 @@ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt
 
 ## Границы установки
 
-[Compose](../../docker-compose.yml) публикует порты всех сервисов на хосте. Это конфигурация для разработки. Перед доступом извне отдельно настройте ограничения сети и доступ к файлам. Команда `docker compose down -v` удаляет именованные тома, включая данные PostgreSQL, файлы и модели. Для повседневной остановки достаточно `stop`.
+[Compose](../../docker-compose.yml) публикует порты всех сервисов на хосте. Это конфигурация для разработки. Перед доступом извне отдельно настройте ограничения сети и доступ к файлам.
+
+Именованные тома: `gost_db_data`, `gost_backend_storage`, `gost_doc_storage`, `gost_ollama_data`, `gost_ml_easyocr`, `gost_ml_paddle`, `gost_ml_cache`. Команда `docker compose down` без `-v` сохраняет данные. `docker compose down -v` удаляет тома, включая PostgreSQL, файлы проектов и модели. Для повседневной остановки достаточно `stop`.
