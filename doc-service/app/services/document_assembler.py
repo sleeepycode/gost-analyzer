@@ -71,6 +71,17 @@ def _fit_table(table, width, labelled):
                     run.font.size = Pt(12)
 
 
+def _normalize_logical_alignment(p):
+    # python-docx cannot read the logical OOXML values start/end via p.alignment.
+    values = p._p.xpath('./w:pPr/w:jc/@w:val')
+    if not values or values[0] not in ('start', 'end'):
+        return
+    bidi = p._p.xpath('./w:pPr/w:bidi')
+    rtl = bool(bidi) and bidi[0].get(qn('w:val')) not in ('0', 'false', 'off')
+    right = (values[0] == 'end') != rtl
+    p.alignment = Align.RIGHT if right else Align.LEFT
+
+
 def _format_body(doc):
     for section in doc.sections:
         if section.page_width is None or section.page_height is None or section.page_width <= section.page_height:
@@ -98,6 +109,7 @@ def _format_body(doc):
                     block.paragraph_format.first_line_indent = Pt(0)
                     block.paragraph_format.keep_with_next = True
     for p in doc.paragraphs:
+        _normalize_logical_alignment(p)
         if not p.text.strip() or p._p.xpath('.//w:drawing|.//m:oMath|.//w:pPr/w:numPr'):
             continue
         style = p.style.name if p.style else ''

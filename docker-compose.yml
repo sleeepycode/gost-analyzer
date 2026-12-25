@@ -25,6 +25,7 @@ services:
     image: ollama/ollama:latest
     environment:
       OLLAMA_NO_CLOUD: "1"
+      HTTPS_PROXY: "${OLLAMA_HTTPS_PROXY:-}"
     container_name: gost-ollama
     ports:
       - "11434:11434"
@@ -85,6 +86,11 @@ services:
     build:
       context: ./doc-service
     container_name: gost-doc-service
+    volumes:
+      - type: bind
+        source: ${DOC_FONTS_DIR:-./doc-service/fonts}
+        target: /usr/local/share/fonts/report
+        read_only: true
     environment:
       PORT: "8000"
       SERVICE_URL: http://backend:8002
