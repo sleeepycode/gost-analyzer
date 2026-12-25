@@ -23,3 +23,5 @@ tests/
 .gitignore
 .DS_Store
 Thumbs.db
+
+/fonts/
