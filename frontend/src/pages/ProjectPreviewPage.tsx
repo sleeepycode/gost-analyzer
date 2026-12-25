@@ -1,45 +1,15 @@
 import { SectionHeader } from '@/components/SectionHeader';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { downloadProjectBlob } from '@/api/client';
+import { downloadProjectBlob, type DownloadFormat } from '@/api/client';
+import { triggerBlobDownload } from '@/lib/download';
 import { DocxPreview } from '@/components/DocxPreview';
 import { useAuth } from '@/context/AuthContext';
 
 export function ProjectPreviewPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
-  const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-
   const { state } = useLocation();
-
-  useEffect(() => {
-    if (!user?.userId || !projectId) {
-      setPreviewBlob(null);
-      return;
-    }
-    let cancelled = false;
-    setPreviewBlob(null);
-    setErr('');
-    setBusy(true);
-    void downloadProjectBlob(projectId, user.userId, 'docx')
-      .then(({ blob }) => {
-        if (!cancelled) setPreviewBlob(blob);
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          setPreviewBlob(null);
-          setErr(e instanceof Error ? e.message : 'Не удалось загрузить документ');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setBusy(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [user, projectId]);
 
   if (!user) {
     return (
@@ -71,14 +41,66 @@ export function ProjectPreviewPage() {
         <Link to="/history" className="font-medium text-brand hover:underline">← К истории отчётов</Link>
       </SectionHeader>
 
-      <div className="card-panel p-6 md:p-8">
-        {err && (
-          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{err}</div>
-        )}
-        {busy && <p className="mb-4 text-sm text-zinc-500">Загрузка документа…</p>}
-        <h2 className="mb-4 text-lg font-semibold text-zinc-900">Предпросмотр</h2>
-        <DocxPreview blob={previewBlob} />
-      </div>
+      <SavedReport key={user.userId + '/' + projectId} userId={user.userId} projectId={projectId}
+        title={typeof state?.title === 'string' ? state.title : ''} />
     </div>
+  );
+}
+
+function SavedReport({ userId, projectId, title }: { userId: string; projectId: string; title: string }) {
+  const [docx, setDocx] = useState<{ blob: Blob; filename: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState<DownloadFormat | null>(null);
+  const [error, setError] = useState('');
+  const active = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const request = new AbortController();
+    active.current = request;
+    void downloadProjectBlob(projectId, userId, 'docx', request.signal)
+      .then(file => setDocx(file))
+      .catch(e => {
+        if (!request.signal.aborted) setError(e.message);
+      })
+      .finally(() => {
+        if (!request.signal.aborted) setLoading(false);
+      });
+    return () => request.abort();
+  }, [userId, projectId]);
+
+  async function download(format: DownloadFormat) {
+    setDownloading(format);
+    setError('');
+    try {
+      const signal = active.current?.signal;
+      const file = format === 'docx' && docx ? docx : await downloadProjectBlob(projectId, userId, format, signal);
+      if (signal?.aborted) return;
+      if (format === 'docx') setDocx(file);
+      const name = title.replace(/\.(docx?|pdf)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim();
+      triggerBlobDownload(file.blob, name ? name + '.' + format : file.filename);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось скачать файл.');
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  return (
+    <section className="card-panel p-4 md:p-8">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold text-zinc-900">Предпросмотр</h2>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-primary" disabled={loading || !!downloading} onClick={() => download('docx')}>
+            {downloading === 'docx' ? 'Загрузка…' : 'Скачать DOCX'}
+          </button>
+          <button type="button" className="btn-secondary" disabled={!!downloading} onClick={() => download('pdf')}>
+            {downloading === 'pdf' ? 'Загрузка…' : 'Скачать PDF'}
+          </button>
+        </div>
+      </div>
+      {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {loading && <p role="status" className="text-sm text-zinc-500">Загрузка документа…</p>}
+      {docx && <DocxPreview blob={docx.blob} />}
+    </section>
   );
 }

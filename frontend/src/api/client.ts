@@ -403,12 +403,14 @@ export async function downloadProjectBlob(
   projectId: string,
   userId: string,
   format: DownloadFormat,
+  signal?: AbortSignal,
 ): Promise<{ blob: Blob; filename: string }> {
   const q = new URLSearchParams({ user_id: userId, format });
-  const res = await apiFetch(`${getApiBase()}/projects/${projectId}/download?${q}`);
+  const res = await apiFetch(`${getApiBase()}/projects/${projectId}/download?${q}`, { signal });
   if (!res.ok) {
-    const t = await res.text();
-    throw new Error(t || res.statusText);
+    if (res.status === 404) throw new Error(`Файл ${format.toUpperCase()} для этого отчёта недоступен.`);
+    if (res.headers.get('content-type')?.includes('application/json')) await parseJsonOrThrow(res);
+    throw new Error('Не удалось скачать файл. Повторите попытку.');
   }
   const cd = res.headers.get('Content-Disposition');
   let filename = `${projectId}_result.${format}`;

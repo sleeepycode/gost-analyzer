@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/lib/download';
 import { ContentReview, type Approval } from '@/components/ContentReview';
 import { SectionHeader } from '@/components/SectionHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -357,15 +358,6 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
     } finally {
       setBusy(false);
     }
-  }
-
-  function triggerBlobDownload(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   async function handleDownload(format: 'docx' | 'pdf') {

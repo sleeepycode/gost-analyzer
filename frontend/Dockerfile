@@ -11,7 +11,7 @@ RUN npm ci
 
 COPY index.html ./
 COPY vite.config.ts tsconfig.json tsconfig.node.json ./
-COPY tailwind.config.js postcss.config.js ./
+COPY tailwind.config.* postcss.config.js ./
 COPY public ./public
 COPY src ./src
 

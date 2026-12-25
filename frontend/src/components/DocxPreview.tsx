@@ -42,7 +42,7 @@ export function DocxPreview({ blob, className = '' }: DocxPreviewProps) {
       .catch(() => {
         if (!cancelled) {
           setLoading(false);
-          setError('Не удалось показать предпросмотр. Файл можно будет скачать на следующем шаге.');
+          setError('Не удалось показать предпросмотр. Скачайте файл, чтобы открыть его в Word.');
         }
       });
 

@@ -127,3 +127,30 @@ def analyze_image_file(
     if errors:
         raise RuntimeError(str(errors[0]))
     raise RuntimeError('ML не вернул данные по изображению')
+
+
+_AI_LABELS = {
+    'ready': 'ИИ готов',
+    'disabled': 'ИИ отключён',
+    'downloading': 'Модель скачивается',
+    'missing': 'Модель не установлена',
+    'error': 'Ошибка загрузки модели',
+    'unavailable': 'ИИ недоступен',
+}
+
+
+def ai_status():
+    base = _base_url()
+    state, model = ('unavailable' if base else 'disabled'), ''
+    if base:
+        try:
+            response = httpx.get(base + '/health/ai', timeout=8, trust_env=False)
+            response.raise_for_status()
+            data = response.json()
+            if isinstance(data, dict) and isinstance(data.get('status'), str) and data['status'] in _AI_LABELS:
+                state = data['status']
+                if isinstance(data.get('model'), str):
+                    model = data['model'][:120]
+        except (httpx.HTTPError, ValueError):
+            pass
+    return {'status': state, 'model': model, 'label': _AI_LABELS[state]}

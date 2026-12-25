@@ -10,6 +10,28 @@ from PIL import Image
 from app.services.document_assembler import _format_body
 
 
+def test_uploaded_logical_alignment_round_trip():
+    doc = Document()
+    cases = [
+        ('start', None, Align.JUSTIFY), ('end', None, Align.RIGHT),
+        ('start', '1', Align.RIGHT), ('end', '1', Align.JUSTIFY),
+        ('start', '0', Align.JUSTIFY), ('end', 'false', Align.RIGHT),
+        ('left', None, Align.JUSTIFY), ('right', None, Align.RIGHT),
+        ('center', None, Align.CENTER),
+    ]
+    for alignment, bidi, _ in cases:
+        p = doc.add_paragraph('Текст абзаца')
+        props = p._p.get_or_add_pPr()
+        if bidi is not None:
+            props.append(parse_xml(f'<w:bidi {nsdecls("w")} w:val="{bidi}"/>'))
+        props.append(parse_xml(f'<w:jc {nsdecls("w")} w:val="{alignment}"/>'))
+    _format_body(doc)
+    stream = BytesIO()
+    doc.save(stream)
+    result = Document(stream)
+    assert [p.alignment for p in result.paragraphs] == [case[2] for case in cases]
+
+
 def test_uploaded_table_spans_and_repeated_header():
     doc = Document()
     label = doc.add_paragraph('Таблица 1 — Наблюдения')
