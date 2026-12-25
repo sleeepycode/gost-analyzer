@@ -18,8 +18,8 @@
 | Подключить клиент | [API](api/README.md) · [Авторизация](api/authentication.md) · [Кабинет](api/users.md) · [Проекты](api/projects.md) · [Задачи](api/tasks.md) |
 | Проверить интеграции | [Document Service](api/doc-service.md) · [ML Service](api/ml-service.md) · [OCR](../ml-service/docs/ocr-fallback.md) |
 | Изменить экспорт | [Формат черновика](specifications/document-draft.md) · [Оформление Word](specifications/formatting.md) |
-| Запустить и обслуживать приложение | [Docker](deployment/docker.md) · [Переменные окружения](deployment/environment.md) · [Диагностика](deployment/troubleshooting.md) |
-| Подготовить изменения | [Локальный запуск](development/local-setup.md) · [Миграции](development/migrations.md) · [Тестирование](development/testing.md) · [Git](development/git-workflow.md) · [Правила участия](../CONTRIBUTING.md) |
+| Запустить и обслуживать приложение | [Docker](deployment/docker.md) · [Переменные окружения](deployment/environment.md) · [CI](deployment/ci.md) · [Диагностика](deployment/troubleshooting.md) |
+| Подготовить изменения | [Локальный запуск](development/local-setup.md) · [Миграции](development/migrations.md) · [Тестирование](development/testing.md) · [CI](deployment/ci.md) · [Git](development/git-workflow.md) · [Правила участия](../CONTRIBUTING.md) |
 
 Инструкции компонентов — [Frontend](../frontend/README.md), [Backend](../backend/README.md), [Document Service](../doc-service/README.md) и [ML Service](../ml-service/README.md).
 
@@ -27,7 +27,7 @@
 
 В [Compose](../docker-compose.yml) используется PostgreSQL 16. При самостоятельном запуске Backend без переопределения `DATABASE_URL` используется SQLite. Перед проверкой убедитесь, что выбрана нужная база.
 
-Для существующей установки Compose сделайте резервную копию PostgreSQL и тома `backend_storage`. Сохраните действующие параметры подключения. Из корня репозитория подготовьте новый образ и проверьте версии миграций.
+Для существующей установки Compose сделайте резервную копию PostgreSQL и тома `gost_backend_storage`. Сохраните действующие параметры подключения. Из корня репозитория подготовьте новый образ и проверьте версии миграций.
 
 ```powershell
 docker compose up -d --wait db
