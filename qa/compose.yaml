@@ -1,0 +1,53 @@
+name: gost-qa
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: qa
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: ${QA_PASSWORD:?set QA_PASSWORD}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qa -d qa"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  ml-service:
+    image: gost-qa-ml
+    build: ../ml-service
+    extra_hosts:
+      - "ollama:host-gateway"
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_AUTO_PULL: "false"
+      BACKEND_BASE_URL: http://backend:8002
+  doc-service:
+    image: gost-qa-doc
+    build: ../doc-service
+    environment:
+      ML_SERVICE_URL: http://ml-service:8001
+      SERVICE_URL: http://backend:8002
+    volumes:
+      - ${DOC_FONTS_DIR:-../doc-service/fonts}:/usr/local/share/fonts/report:ro
+  backend:
+    image: gost-qa-api
+    build: ../backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://qa:${QA_PASSWORD}@db:5432/qa
+      AUTH_SECRET_KEY: ${QA_AUTH_KEY:?set QA_AUTH_KEY}
+      BACKEND_PUBLIC_URL: http://backend:8002
+      DOC_SERVICE_BASE_URL: http://doc-service:8000
+      ML_SERVICE_BASE_URL: http://ml-service:8001
+      DEBUG: "false"
+  frontend:
+    image: gost-qa-ui
+    build: ../frontend
+    depends_on: [backend, doc-service, ml-service]
+    ports:
+      - "127.0.0.1:13030:80"
+    labels:
+      gost.qa: isolated
