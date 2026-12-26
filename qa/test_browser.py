@@ -44,12 +44,30 @@ def test_ui01(page, owner):
     assert owner.call('GET', '/projects').json()['total'] == 11
 
 
+def test_upload_without_cover_skips_editor(page, owner):
+    login(page, owner)
+    page.goto(URL+'/project/new/blank')
+    page.get_by_label('Добавить титульный лист', exact=False).uncheck()
+    page.get_by_role('button', name='Загрузить DOCX и оформить').click()
+    page.wait_for_url('**/project/new')
+    assert owner.call('GET', '/projects').json()['total'] == 0
+    page.locator('input[accept^=".docx"]').set_input_files({
+        'name': 'Текст.docx', 'buffer': word(64, 64),
+        'mimeType': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    })
+    page.get_by_role('button', name='Далее →').click()
+    expect(page.get_by_label('Добавить титульный лист', exact=False)).not_to_be_checked()
+    expect(page.get_by_text('Факультет *')).not_to_be_visible()
+    page.get_by_role('button', name='Далее →').click()
+    expect(page.get_by_role('button', name='3. Изображения')).to_have_attribute('aria-current', 'step')
+
+
 def test_ui02(page, owner):
     login(page, owner)
     page.goto(URL+'/project/new/blank')
     title = page.get_by_label('Название работы', exact=True)
     title.fill('Проверка редактора')
-    page.get_by_role('button', name='Начать редактирование').click()
+    page.get_by_role('button', name='Создать в редакторе').click()
     page.wait_for_url('**/edit')
     area = page.locator('.ProseMirror[contenteditable=true]').first
     with page.expect_response(lambda r: r.request.method == 'PUT' and '/draft' in r.url) as saved:
@@ -106,7 +124,7 @@ def test_ui05(page, owner):
     page.get_by_label('Название работы', exact=True).fill('Измерения')
     page.get_by_label('Дисциплина').select_option(label='Физика')
     expect(page.get_by_label('Преподаватель')).to_have_value(tid)
-    page.get_by_role('button', name='Начать редактирование').click()
+    page.get_by_role('button', name='Создать в редакторе').click()
     page.wait_for_url('**/edit')
     page.reload()
     expect(page.get_by_label('Проверил(а)', exact=True)).to_have_value('Преподаватель')

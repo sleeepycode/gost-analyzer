@@ -388,15 +388,16 @@ def review_content(project_id: str, body: ReviewRequest, current_user: User = De
 def process_project_document(
     project_id: str,
     user_id: str = Form(...),
-    faculty: str = Form(...),
-    department: str = Form(...),
-    student_group: str = Form(...),
-    lab_title: str = Form(...),
+    include_title_page: bool = Form(True),
+    faculty: str = Form(""),
+    department: str = Form(""),
+    student_group: str = Form(""),
+    lab_title: str = Form(""),
     lab_number: str = Form(""),
     review_selection: str | None = Form(None),
-    student_name: str = Form(...),
-    reviewer_name: str = Form(...),
-    discipline: str = Form(...),
+    student_name: str = Form(""),
+    reviewer_name: str = Form(""),
+    discipline: str = Form(""),
     topic: str | None = Form(default=None, description="Тема для ML (если не задана при upload)"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -419,8 +420,14 @@ def process_project_document(
         pm.save(project, meta)
         raise HTTPException(status_code=400, detail="В проекте нет DOCX для обработки.")
 
+    if include_title_page and not all(value.strip() for value in (
+        faculty, department, student_group, lab_title, student_name, reviewer_name, discipline
+    )):
+        raise HTTPException(422, "Заполните данные титульного листа или отключите его добавление.")
+
     revised = approved_copy(docx_path, review_selection) if review_selection and docx_path else None
     payload = {
+        "include_title_page": include_title_page,
         "faculty": faculty,
         "department": department,
         "student_group": student_group,

@@ -5,7 +5,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.shared import Pt
 
 from app.core.config import settings
-from app.services.docx_parser import iter_block_items
+from docx.oxml.ns import qn
 
 
 TITLE_KEYWORDS = [
@@ -41,8 +41,33 @@ def _find_body_start_index(blocks: list) -> int | None:
     return None
 
 
+def existing_cover_nodes(doc: Document) -> list:
+    """Возвращает элементы титула до разрыва страницы или начала основной части."""
+    blocks = list(doc.element.body)[:40]
+    lines = []
+    for i, node in enumerate(blocks):
+        if node.tag == qn("w:sectPr"):
+            return []
+        text = ' '.join(node.xpath('.//w:t/text()'))
+        if is_body_start(text) or (i and node.xpath('./w:pPr/w:pageBreakBefore')):
+            break
+        lines.append(text)
+        if node.xpath('.//w:br[@w:type="page"]|./w:pPr/w:sectPr'):
+            i += 1
+            break
+    else:
+        return []
+    prefix = normalize_text(' '.join(lines))
+    authors = ('выполнил', 'проверил', 'руководитель', 'студент', 'преподаватель')
+    school = ('университет', 'институт', 'кафедра', 'факультет', 'министерство')
+    work = ('лабораторная работа', 'практическая работа', 'курсовая работа', 'отчёт', 'отчет')
+    matches = sum(any(marker in prefix for marker in group) for group in (authors, school, work))
+    return blocks[:i] if matches >= 2 else []
+
+
 def remove_existing_title_page(doc: Document) -> None:
     """Удаляет существующий титульный лист из документа"""
+    from app.services.docx_parser import iter_block_items
     blocks = list(iter_block_items(doc))
     body_start_index = _find_body_start_index(blocks)
     

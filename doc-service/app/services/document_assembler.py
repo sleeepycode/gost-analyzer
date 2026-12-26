@@ -24,7 +24,7 @@ from PIL import Image
 from app.core.config import settings
 from app.schemas.draft import DraftTitlePage
 from app.services.docx_core import ensure_project_dir, save_json
-from app.services.title_page_generator import remove_existing_title_page
+from app.services.title_page_generator import existing_cover_nodes
 from app.services.word_layout import ReportOptions, element, field, title_page
 from app.services.gost_layout import format_structure
 
@@ -138,9 +138,9 @@ def _format_body(doc):
                 run.font.color.rgb = RGBColor(0, 0, 0)
 
 
-def _prepend_cover(doc, data):
-    section = doc.sections[0]
-    section.different_first_page_header_footer = True
+def _number_pages(doc, has_cover):
+    if has_cover:
+        doc.sections[0].different_first_page_header_footer = True
     for index, part in enumerate(doc.sections):
         numbering = part._sectPr.find(qn('w:pgNumType'))
         if numbering is not None:
@@ -166,6 +166,9 @@ def _prepend_cover(doc, data):
             for footer in numbered:
                 footer.alignment = Align.CENTER
                 footer.paragraph_format.first_line_indent = Pt(0)
+
+
+def _prepend_cover(doc, data):
     body = doc.element.body
     original = set(body)
     first = body[0]
@@ -204,12 +207,19 @@ def assemble_full_document(project_id, ml_response, title_page_data, output_file
     if not source.is_file():
         return {'status': 'failed', 'error': 'Исходный DOCX не найден.'}
     doc = Document(source)
-    remove_existing_title_page(doc)
+    cover = existing_cover_nodes(doc)
+    for node in cover:
+        doc.element.body.remove(node)
+    add_cover = not cover and title_page_data.get('include_title_page', True)
     additions = ml_response.get('uploaded_images') or []
     _append_images(doc, additions)
     _format_body(doc)
     format_structure(doc, upload=True, indent=settings.first_line_indent_cm)
-    _prepend_cover(doc, title_page_data)
+    for node in reversed(cover):
+        doc.element.body.insert(0, node)
+    _number_pages(doc, bool(cover) or add_cover)
+    if add_cover:
+        _prepend_cover(doc, title_page_data)
     with TemporaryDirectory(dir=folder) as temp:
         staging = Path(temp) / 'report.docx'
         doc.save(staging)

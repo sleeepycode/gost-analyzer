@@ -73,6 +73,7 @@ export async function authMe(): Promise<AuthResponse> {
 }
 
 export type ExtractResponse = {
+  has_title_page?: boolean;
   paragraphs: string[];
   tables: string[][][];
   images: string[];
@@ -287,6 +288,7 @@ export async function uploadProjectFile(
 }
 
 export type ProcessPayload = {
+  include_title_page?: boolean;
   faculty: string;
   department: string;
   student_group: string;
@@ -306,6 +308,7 @@ export async function processProject(
   const fd = new FormData();
   fd.append('user_id', userId);
   if (reviewSelection) fd.append('review_selection', reviewSelection);
+  fd.append('include_title_page', String(payload.include_title_page !== false));
   fd.append('faculty', payload.faculty);
   fd.append('department', payload.department);
   fd.append('student_group', payload.student_group);

@@ -45,7 +45,8 @@ def normalize_extract_for_frontend(raw: dict) -> dict:
         elif isinstance(item, str) and item:
             images.append(item)
 
-    return {'paragraphs': paragraphs, 'tables': tables, 'images': images}
+    return {'paragraphs': paragraphs, 'tables': tables, 'images': images,
+            'has_title_page': bool(raw.get('has_title_page'))}
 
 
 def run_doc_service_pipeline(

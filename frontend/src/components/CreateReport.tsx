@@ -1,3 +1,4 @@
+import { clearWizardSession } from '@/lib/wizardSessionStorage';
 import { SectionHeader, SectionIcon } from '@/components/SectionHeader';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -48,6 +49,20 @@ export function CreateReport({ userId }: Props) {
   const options = linked.length ? linked : staff;
   const prefs = profile?.report_settings;
 
+  const course = subject?.name ?? (subjectId === 'manual' ? discipline : '');
+  const teacher = staff.find(t => t.id === teacherId)?.full_name ?? (teacherId === 'manual' ? reviewer : '');
+
+  function startUpload() {
+    if (busy || loading || projectId) return;
+    try { clearWizardSession(userId); } catch { /* Storage is optional. */ }
+    navigate('/project/new', { state: { report: {
+      include_title_page: cover, lab_title: title.trim(), lab_number: number.trim(),
+      faculty: profile?.faculty ?? '', department: profile?.department ?? '',
+      student_group: profile?.student_group ?? '', student_name: profile ? studentName(profile) : '',
+      discipline: course.trim(), reviewer_name: teacher.trim(),
+    } } });
+  }
+
   async function startProject() {
     if (busy || loading || !title.trim()) return;
     setBusy(true);
@@ -61,8 +76,7 @@ export function CreateReport({ userId }: Props) {
       const { draft } = await getProjectDraft(id, userId);
       // A previous save may have succeeded even if its response was lost.
       if (draft.version === 1) {
-        const filled = fillReport(draft, profile, subject?.name ?? (subjectId === 'manual' ? discipline : ''),
-          staff.find(t => t.id === teacherId)?.full_name ?? (teacherId === 'manual' ? reviewer : ''), cover, number);
+        const filled = fillReport(draft, profile, course, teacher, cover, number);
         await updateProjectDraft(id, userId, draft.version, filled);
       }
       navigate('/project/' + id + '/edit', { replace: true });
@@ -75,13 +89,13 @@ export function CreateReport({ userId }: Props) {
   return (
     <div className="section-page max-w-3xl">
       <SectionHeader section="new" title="Новый отчёт">
-        Укажите название работы. Остальные данные можно заполнить позже в редакторе.
+        Загрузите готовую работу для оформления или откройте редактор, чтобы написать отчёт с нуля.
       </SectionHeader>
-      <form className="card-panel section-panel" onSubmit={e => { e.preventDefault(); void startProject(); }}>
+      <form className="card-panel section-panel" onSubmit={e => { e.preventDefault(); startUpload(); }}>
         <h2 className="panel-title"><SectionIcon name="new" />Сведения о работе</h2>
         <fieldset disabled={busy || !!projectId} className="mt-5 grid min-w-0 gap-4 text-sm font-medium sm:grid-cols-3">
           <label className="grid gap-1.5 sm:col-span-2">Название работы
-            <input required className="input-field" value={title} onChange={e => setTitle(e.target.value)}
+            <input className="input-field" value={title} onChange={e => setTitle(e.target.value)}
               placeholder="Исследование алгоритмов сортировки" />
           </label>
           <label className="grid gap-1.5">Номер работы
@@ -128,7 +142,7 @@ export function CreateReport({ userId }: Props) {
               placeholder="ФИО преподавателя" value={reviewer} onChange={e => setReviewer(e.target.value)} />}
             <label className="flex cursor-pointer items-center gap-2.5 font-medium">
               <input type="checkbox" className="h-4 w-4 accent-brand" checked={cover} onChange={e => setCover(e.target.checked)} />
-              Добавить титульный лист
+              Добавить титульный лист, если его нет
             </label>
           </fieldset>
         )}
@@ -136,8 +150,12 @@ export function CreateReport({ userId }: Props) {
           <Link className="underline" to={'/project/' + projectId + '/edit'}>Открыть созданный черновик</Link>}</p>}
         <div className="panel-actions">
           <Link className="btn-secondary" to="/">На главную</Link>
-          <button className="btn-primary" disabled={busy || loading || !title.trim()}>
-            {busy ? 'Создаём отчёт…' : projectId ? 'Повторить заполнение' : 'Начать редактирование'}
+          <button type="button" className="btn-secondary" disabled={busy || loading || !title.trim()}
+            onClick={() => void startProject()} title={title.trim() ? undefined : 'Введите название работы'}>
+            {busy ? 'Создаём отчёт…' : projectId ? 'Повторить заполнение' : 'Создать в редакторе'}
+          </button>
+          <button type="submit" className="btn-primary" disabled={busy || loading || !!projectId}>
+            Загрузить DOCX и оформить
             <SectionIcon name="arrow" />
           </button>
         </div>

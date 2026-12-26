@@ -158,7 +158,7 @@ def run_document_task_pipeline(
                 process_result = orchestrator.run_doc_service_pipeline(
                     Path(input_path),
                     doc_service_project_id,
-                    title_page,
+                    {**title_page, 'include_title_page': (task.payload or {}).get('include_title_page', True)},
                     topic,
                     output_pdf,
                     output_docx,

@@ -18,6 +18,7 @@ from app.schemas.document import (
     ParsedDocument,
     Section,
 )
+from app.services.title_page_generator import existing_cover_nodes
 from app.services.section_detector import (
     detect_section,
     is_heading,
@@ -198,6 +199,7 @@ def parse_docx(
                if b.type == BlockType.IMAGE and b.image_id and b.image_path},
         metadata={
             "source_path": str(docx_path),
+            "has_title_page": bool(existing_cover_nodes(doc)),
             "blocks_count": len(blocks),
             "sections_count": len(sections),
         },

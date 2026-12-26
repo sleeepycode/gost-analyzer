@@ -100,3 +100,29 @@ def test_manual_break_and_number_preserved():
     format_structure(doc, upload=True)
     assert heading.text == '3 Результаты'
     assert not heading.paragraph_format.page_break_before
+
+
+def test_upload_preserves_cover_and_respects_opt_out(tmp_path, monkeypatch):
+    from app.services import document_assembler as assembler
+
+    monkeypatch.setattr(assembler, 'ensure_project_dir', lambda _: tmp_path)
+    for existing in (True, False):
+        doc = Document()
+        if existing:
+            doc.add_paragraph('Университет связи').alignment = Align.RIGHT
+            doc.add_table(rows=1, cols=1).cell(0, 0).text = 'Выполнил Иванов'
+            doc.add_page_break()
+        doc.add_heading('Введение', 1)
+        doc.add_paragraph('Текст исходного документа')
+        doc.save(tmp_path / 'demo.docx')
+        for enabled in (False, True):
+            assembler.assemble_full_document('demo', {}, {
+                'include_title_page': enabled, 'lab_title': 'Новая тема',
+            })
+            result = Document(tmp_path / 'demo_final.docx')
+            text = ' '.join(p.text for p in result.paragraphs)
+            assert text.count('Текст исходного документа') == 1
+            assert text.count('Новая тема') == int(enabled and not existing)
+            if existing:
+                assert result.paragraphs[0].alignment == Align.RIGHT
+                assert result.tables[0].cell(0, 0).text == 'Выполнил Иванов'

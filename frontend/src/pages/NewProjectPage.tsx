@@ -2,7 +2,7 @@ import { triggerBlobDownload } from '@/lib/download';
 import { ContentReview, type Approval } from '@/components/ContentReview';
 import { SectionHeader } from '@/components/SectionHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   applySuggestions,
   downloadProjectBlob,
@@ -72,6 +72,7 @@ function ReportSummary({ report }: { report: Record<string, unknown> }) {
 }
 
 function isProcessPayloadComplete(p: ProcessPayload): boolean {
+  if (p.include_title_page === false) return true;
   return Boolean(
     p.faculty.trim() &&
       p.department.trim() &&
@@ -114,6 +115,8 @@ export function NewProjectPage() {
 function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const initial: ProcessPayload | undefined = !resume ? location.state?.report : undefined;
   const hydratedRef = useRef(false);
   const [step, setStep] = useState(1);
   const [maxReachedStep, setMaxReachedStep] = useState(1);
@@ -163,6 +166,7 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
     student_name: '',
     reviewer_name: '',
     discipline: '',
+    ...initial,
   }));
 
   useEffect(() => {
@@ -240,6 +244,7 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
     try {
       const data = await extractDocx(docFile, user.userId);
       setExtracted(data);
+      if (data.has_title_page) setPayload(current => ({ ...current, include_title_page: false }));
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Ошибка извлечения');
     } finally {
@@ -513,9 +518,17 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
               Лабораторная работа · Файл: {fileLabel ?? '—'}
             </div>
             <div>
-              <h2 className="text-lg font-semibold">Титульные данные</h2>
-              <p className="mt-1 text-sm text-zinc-500">Заполните поля, как на титульном листе работы.</p>
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label className="flex items-center gap-2 font-semibold">
+                <input type="checkbox" className="h-4 w-4 accent-brand" disabled={extracted?.has_title_page} checked={payload.include_title_page !== false}
+                  onChange={e => setPayload({ ...payload, include_title_page: e.target.checked })} />
+                Добавить титульный лист, если его нет
+              </label>
+              <p className="mt-1 text-sm text-zinc-500">{extracted?.has_title_page
+                ? 'В документе найден титульный лист. Сохраним его без дублирования.'
+                : payload.include_title_page === false
+                ? 'Сохраним начало документа. Новый титульный лист не добавим.'
+                : 'Если обнаружим титульный лист в файле, сохраним его. Иначе создадим по этим данным.'}</p>
+              {payload.include_title_page !== false && <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <ReadonlyUniversityBlock />
                 </div>
@@ -529,7 +542,7 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
                   <Field label="Дисциплина *" v={payload.discipline} on={(v) => setPayload({ ...payload, discipline: v })} />
                 </div>
                 <Field label="Номер работы *" v={payload.lab_number} on={(v) => setPayload({ ...payload, lab_number: v })} />
-              </div>
+              </div>}
             </div>
             <div>
               <h2 className="text-lg font-semibold">Текст документа</h2>
@@ -625,7 +638,7 @@ function ProjectWizard({ resume }: { resume?: { id: string; name: string } }) {
         {step === 4 && (
           <div className="space-y-6 panel-enter">
             <h2 className="text-lg font-semibold">Оформление по ГОСТ 7.32-2017</h2>
-            <p className="mt-1 text-sm text-zinc-600">Используется учебный титульный лист. Для отчёта о НИР сверьте реквизиты и состав разделов с требованиями организации.</p>
+            <p className="mt-1 text-sm text-zinc-600">{payload.include_title_page === false ? 'Новый титульный лист не добавляется.' : 'Добавим титульный лист, если он отсутствует.'} Для отчёта о НИР сверьте реквизиты и состав разделов с требованиями организации.</p>
             <p className="text-sm text-zinc-600">
               Будут применены стандартные параметры оформления: Times New Roman, 14 pt, полуторный интервал, отступ абзаца
               1,25 см.

@@ -50,6 +50,7 @@ def extract(file: UploadFile = File(...), project_id: str | None = Form(None)):
 
     return JSONResponse(content={
         'project_id': project_id,
+        'has_title_page': parsed.metadata['has_title_page'],
         'paragraphs': legacy.get('paragraphs', []),
         'tables': legacy.get('tables', []),
         'images': legacy.get('images', []),
