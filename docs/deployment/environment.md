@@ -43,6 +43,7 @@
 | `AI_PROVIDER` | Поставщик модели, по умолчанию `ollama` |
 | `OLLAMA_BASE_URL` | Локально `http://localhost:11434`, в Compose `http://ollama:11434` |
 | `OLLAMA_MODEL` | По умолчанию `qwen2.5:3b`. Задаётся в корневом `.env` для ML и проверки готовности Ollama |
+| `OLLAMA_HTTPS_PROXY` | По умолчанию пусто. Для загрузки модели через прокси на хосте Docker Desktop укажите `http://host.docker.internal:ПОРТ`, заменив `ПОРТ` на порт прокси |
 | `OLLAMA_AUTO_PULL` | В Compose по умолчанию `true`. Укажите `false` для ручной установки. Вне Compose автозагрузка выключена по умолчанию |
 | `BACKEND_BASE_URL` | В Compose `http://backend:8002` |
 | `IMAGE_ANALYSIS_MODE`, `MAX_OCR_IMAGES` | В Compose `fast` и `0`. Анализ документа пропускает OCR |

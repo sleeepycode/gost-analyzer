@@ -43,4 +43,6 @@ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt
 
 [Compose](../../docker-compose.yml) публикует порты всех сервисов на хосте. Это конфигурация для разработки. Перед доступом извне отдельно настройте ограничения сети и доступ к файлам.
 
-Именованные тома: `gost_db_data`, `gost_backend_storage`, `gost_doc_storage`, `gost_ollama_data`, `gost_ml_easyocr`, `gost_ml_paddle`, `gost_ml_cache`. Команда `docker compose down` без `-v` сохраняет данные. `docker compose down -v` удаляет тома, включая PostgreSQL, файлы проектов и модели. Для повседневной остановки достаточно `stop`.
+Compose хранит PostgreSQL в `db_data`, файлы проектов в `backend_storage`, модели в `ollama_data`. Docker добавляет к именам томов префикс проекта. Узнать полные имена можно командой `docker volume ls`.
+
+Команда `docker compose down` без `-v` сохраняет данные. `docker compose down -v` удаляет тома, включая PostgreSQL, файлы проектов и модели. Для повседневной остановки достаточно `stop`.
